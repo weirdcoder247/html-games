@@ -31,43 +31,10 @@
   }
   p.hint b { color: #7ef3ff; font-weight: 600; }
   body.touch p.hint { display: none; }
-
-  /* ---- touch control bar (shown on touch devices) ---- */
-  #touchbar { display: none; }
-  body.touch #touchbar {
-    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
-    flex-wrap: wrap; align-items: center; justify-content: center; gap: 9px;
-    padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
-    background: rgba(5, 1, 13, .78);
-    border-top: 1px solid rgba(0, 240, 255, .18);
-  }
-  .tbtn {
-    display: flex; align-items: center; justify-content: center;
-    min-width: 58px; height: 58px; padding: 0 13px;
-    border: 2px solid rgba(0, 240, 255, .7); border-radius: 12px;
-    background: rgba(12, 7, 30, .55); color: #7ef3ff;
-    font: 700 15px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 1px;
-    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
-    touch-action: none; box-shadow: 0 0 12px rgba(0, 240, 255, .2);
-  }
-  .tbtn.on { background: rgba(0, 240, 255, .28); }
-  .tbtn.mag { border-color: rgba(255, 47, 214, .8); color: #ff9ddb; box-shadow: 0 0 12px rgba(255, 47, 214, .25); }
-  .tbtn.mag.on { background: rgba(255, 47, 214, .3); }
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="touchbar">
-  <div class="tbtn" id="tL">◀</div>
-  <div class="tbtn" id="tD">▼</div>
-  <div class="tbtn" id="tR">▶</div>
-  <div class="tbtn" id="tCCW">↺</div>
-  <div class="tbtn" id="tCW">↻</div>
-  <div class="tbtn mag" id="tHold">HOLD</div>
-  <div class="tbtn mag" id="tDrop">DROP</div>
-  <div class="tbtn" id="tPause">❚❚</div>
-  <div class="tbtn" id="tRestart">⟳</div>
-</div>
 <p class="hint">
   <b>← →</b> move · <b>↓</b> soft drop · <b>Space</b> hard drop ·
   <b>↑ / X</b> rotate CW · <b>Z</b> rotate CCW · <b>C / Shift</b> hold ·
@@ -78,7 +45,7 @@
 
 // ---------- board constants ----------
 const COLS = 10, ROWS = 22, VIS = 20, CELL = 30;
-const W = 620, H = 640;
+let W = 620, H = 640;
 const BX = 170, BY = 20;              // board origin (visible top-left)
 const LOCK_DELAY = 0.5, MAX_RESETS = 15;
 const DAS = 0.14, ARR = 0.035;        // delayed auto shift
@@ -94,12 +61,60 @@ const DPR = Math.min(window.devicePixelRatio || 1, 2);
 
 // Auto-scaling: game logic stays in logical 620×640 coords; the canvas is
 // sized to fit the window and the backing store is scaled for crispness.
+// ---------- layout + on-canvas touch controls ----------
+// Touch controls live INSIDE the canvas (one coordinate system: board, HUD and
+// buttons share logical coords, so hit-tests are exact and nothing overlaps).
+// Portrait: board on top, control deck below. Landscape: board centered with
+// move stack on the left, action stack on the right.
+let touchMode = (window.matchMedia && matchMedia('(pointer: coarse)').matches) ||
+  'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0;
+
+const BTN_PORTRAIT = [
+  { id: 'tL',  x: 46,  y: 668, w: 96, h: 96, label: '◀', hold: 'L' },
+  { id: 'tD',  x: 154, y: 668, w: 96, h: 96, label: '▼', hold: 'D' },
+  { id: 'tR',  x: 262, y: 668, w: 96, h: 96, label: '▶', hold: 'R' },
+  { id: 'tCCW', x: 370, y: 668, w: 96, h: 96, label: '↺' },
+  { id: 'tCW',  x: 478, y: 668, w: 96, h: 96, label: '↻' },
+  { id: 'tHold', x: 100, y: 772, w: 96, h: 96, label: 'HOLD', mag: true },
+  { id: 'tDrop', x: 208, y: 772, w: 96, h: 96, label: 'DROP', mag: true },
+  { id: 'tPause', x: 316, y: 772, w: 96, h: 96, label: '❚❚' },
+  { id: 'tRestart', x: 424, y: 772, w: 96, h: 96, label: '⟳' },
+];
+const BTN_LANDSCAPE = [
+  { id: 'tL',  x: 17,  y: 175, w: 90, h: 90, label: '◀', hold: 'L' },
+  { id: 'tD',  x: 17,  y: 275, w: 90, h: 90, label: '▼', hold: 'D' },
+  { id: 'tR',  x: 17,  y: 375, w: 90, h: 90, label: '▶', hold: 'R' },
+  { id: 'tCCW', x: 773, y: 10,  w: 90, h: 90, label: '↺' },
+  { id: 'tCW',  x: 773, y: 110, w: 90, h: 90, label: '↻' },
+  { id: 'tDrop', x: 773, y: 210, w: 90, h: 90, label: 'DROP', mag: true },
+  { id: 'tHold', x: 773, y: 310, w: 90, h: 90, label: 'HOLD', mag: true },
+  { id: 'tPause', x: 773, y: 410, w: 90, h: 90, label: '❚❚' },
+  { id: 'tRestart', x: 773, y: 510, w: 90, h: 90, label: '⟳' },
+];
+
+let layout = { W: W, H: H, zoneOX: 0, btns: [] };
+function computeLayout() {
+  if (!touchMode) return { W: 620, H: 640, zoneOX: 0, btns: [] };
+  const portrait = (window.matchMedia && matchMedia('(orientation: portrait)').matches) ||
+    window.innerHeight >= window.innerWidth;
+  return portrait
+    ? { W: 620, H: 880, zoneOX: 0, btns: BTN_PORTRAIT }
+    : { W: 880, H: 640, zoneOX: 130, btns: BTN_LANDSCAPE };
+}
+function setTouchMode(on) {
+  if (on === touchMode) return;
+  touchMode = on;
+  document.body.classList.toggle('touch', on);
+  resize();
+}
+if (touchMode) document.body.classList.add('touch');
+
 let viewScale = 1;
 function resize() {
-  const touch = document.body.classList.contains('touch');
-  const availW = Math.max(300, window.innerWidth - 32);
-  // touch bar (~2 rows of buttons) owns the bottom on touch devices
-  const availH = Math.max(300, window.innerHeight - (touch ? 215 : 100));
+  layout = computeLayout();
+  W = layout.W; H = layout.H;
+  const availW = Math.max(280, window.innerWidth - 24);
+  const availH = Math.max(280, window.innerHeight - 24);
   viewScale = Math.min(availW / W, availH / H, MAX_SCALE);
   canvas.style.width = Math.round(W * viewScale) + 'px';
   canvas.style.height = Math.round(H * viewScale) + 'px';
@@ -107,7 +122,14 @@ function resize() {
   canvas.height = Math.round(H * viewScale * DPR);
 }
 window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', resize);
 resize();
+
+// client px -> logical game coords (canvas CSS size = logical × viewScale)
+function toLogical(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / viewScale, y: (e.clientY - r.top) / viewScale };
+}
 
 const STATE = { READY: 'ready', PLAY: 'play', CLEAR: 'clear', PAUSE: 'pause', OVER: 'over' };
 
@@ -578,54 +600,59 @@ window.addEventListener('blur', () => {
   if (state === STATE.PLAY) { state = STATE.PAUSE; stopMusic(); }
 });
 
-// ---------- touch controls ----------
-let touchMode = (window.matchMedia && matchMedia('(pointer: coarse)').matches) ||
-  'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0;
-function setTouchMode(on) {
-  if (on === touchMode) return;
-  touchMode = on;
-  document.body.classList.toggle('touch', on);
-  resize();
-}
-if (touchMode) { document.body.classList.add('touch'); resize(); }
+// ---------- touch controls (pointer events, exact logical-coord hit-tests) ----------
 window.addEventListener('touchstart', () => setTouchMode(true), { once: true, passive: true });
 window.addEventListener('contextmenu', (e) => { if (touchMode) e.preventDefault(); });
 
-function unlockAudio() { if (MUSIC.on && state !== STATE.PAUSE) startMusic(); }
-function bindBtn(id, down, up) {
-  const el = document.getElementById(id);
-  el.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    try { el.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
-    el.classList.add('on');
-    unlockAudio();
-    down();
-  });
-  const end = () => { el.classList.remove('on'); if (up) up(); };
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointercancel', end);
-}
-bindBtn('tL', () => pressDir(-1), () => releaseDir(-1));
-bindBtn('tR', () => pressDir(1), () => releaseDir(-1));
-bindBtn('tD', () => setSoft(true), () => setSoft(false));
-bindBtn('tCW', () => tryRotate(1));
-bindBtn('tCCW', () => tryRotate(-1));
-bindBtn('tHold', () => holdPiece());
-bindBtn('tDrop', () => hardDrop());
-bindBtn('tPause', () => {
+function togglePause() {
   if (state === STATE.PLAY) { state = STATE.PAUSE; stopMusic(); }
   else if (state === STATE.PAUSE) { state = STATE.PLAY; if (MUSIC.on) startMusic(); }
-});
-bindBtn('tRestart', () => reset());
+}
+function unlockAudio() { if (MUSIC.on && state !== STATE.PAUSE) startMusic(); }
 
-// tap the board itself to start / resume / restart (menu states only)
-canvas.addEventListener('touchstart', (e) => {
-  e.preventDefault();
+const activePointers = new Map(); // pointerId -> button record
+const activeIds = new Set();      // pressed button ids (for draw highlight)
+
+function releasePointer(id) {
+  const b = activePointers.get(id);
+  if (!b) return;
+  activePointers.delete(id);
+  activeIds.delete(b.id);
+  if (b.hold === 'L') releaseDir(-1);
+  else if (b.hold === 'R') releaseDir(1);
+  else if (b.hold === 'D') setSoft(false);
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse') return; // desktop keeps the mouse path
+  setTouchMode(true);
   unlockAudio();
+  const p = toLogical(e);
+  const b = layout.btns.find((bt) =>
+    p.x >= bt.x && p.x <= bt.x + bt.w && p.y >= bt.y && p.y <= bt.y + bt.h);
+  e.preventDefault();
+  if (b) {
+    activePointers.set(e.pointerId, b);
+    activeIds.add(b.id);
+    if (b.hold === 'L') pressDir(-1);
+    else if (b.hold === 'R') pressDir(1);
+    else if (b.hold === 'D') setSoft(true);
+    else if (b.id === 'tCW') tryRotate(1);
+    else if (b.id === 'tCCW') tryRotate(-1);
+    else if (b.id === 'tHold') holdPiece();
+    else if (b.id === 'tDrop') hardDrop();
+    else if (b.id === 'tPause') togglePause();
+    else if (b.id === 'tRestart') reset();
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+    return;
+  }
+  // tap anywhere else on the board: menu-state actions only
   if (state === STATE.READY) { state = STATE.PLAY; sfx('start'); }
   else if (state === STATE.OVER) { reset(); sfx('start'); }
   else if (state === STATE.PAUSE) { state = STATE.PLAY; if (MUSIC.on) startMusic(); }
-}, { passive: false });
+});
+canvas.addEventListener('pointerup', (e) => releasePointer(e.pointerId));
+canvas.addEventListener('pointercancel', (e) => releasePointer(e.pointerId));
 
 // ---------- update ----------
 function update(dt) {
@@ -814,6 +841,31 @@ function overlay(title, lines) {
   ctx.textAlign = 'left';
 }
 
+function drawControls() {
+  for (const b of layout.btns) {
+    const on = activeIds.has(b.id);
+    ctx.save();
+    rrPath(ctx, b.x, b.y, b.w, b.h, 14);
+    ctx.fillStyle = on ? (b.mag ? 'rgba(255,47,214,0.30)' : 'rgba(0,240,255,0.26)')
+                       : 'rgba(12,7,30,0.62)';
+    ctx.fill();
+    ctx.shadowColor = b.mag ? NEON_MAGENTA : NEON_CYAN;
+    ctx.shadowBlur = on ? 20 : 10;
+    ctx.strokeStyle = b.mag ? 'rgba(255,47,214,0.85)' : 'rgba(0,240,255,0.75)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = b.mag ? '#ff9ddb' : '#7ef3ff';
+    ctx.font = '700 ' + (b.label.length > 2 ? 16 : 26) + 'px ' + FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1);
+    ctx.restore();
+  }
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+}
+
 function draw() {
   ctx.setTransform(viewScale * DPR, 0, 0, viewScale * DPR, 0, 0);
 
@@ -828,6 +880,11 @@ function draw() {
   amb.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = amb;
   ctx.fillRect(0, 0, W, H);
+
+  // board zone (board + side panels) — offset in landscape so control
+  // columns sit in the margins; everything below shares these coords
+  ctx.save();
+  ctx.translate(layout.zoneOX, 0);
 
   // board well + neon frame
   ctx.fillStyle = 'rgba(6, 3, 18, 0.8)';
@@ -911,7 +968,7 @@ function draw() {
     ctx.fillStyle = 'rgba(168, 199, 232, 0.35)';
     ctx.font = '400 12px ' + FONT;
     ctx.textAlign = 'center';
-    ctx.fillText('C — hold', 85, 114);
+    ctx.fillText(touchMode ? 'hold' : 'C — hold', 85, 114);
     ctx.textAlign = 'left';
   }
   stat(200, 'SCORE', String(score).padStart(6, '0'));
@@ -926,12 +983,17 @@ function draw() {
     if (queue[i]) drawMini(queue[i], 545, y + 46);
   }
 
+  ctx.restore();
+
   // vignette
   const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 0.78);
   vg.addColorStop(0, 'rgba(0,0,0,0)');
   vg.addColorStop(1, 'rgba(0,0,0,0.42)');
   ctx.fillStyle = vg;
   ctx.fillRect(0, 0, W, H);
+
+  // on-canvas touch controls
+  if (touchMode) drawControls();
 
   // overlays
   if (state === STATE.READY) {

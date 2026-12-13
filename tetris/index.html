@@ -16,6 +16,8 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     color: #a8c7e8;
     touch-action: none;
+    user-select: none; -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
   * { -webkit-tap-highlight-color: transparent; }
   canvas {
@@ -23,6 +25,8 @@
     box-shadow: 0 0 40px rgba(255, 47, 214, .22), 0 0 120px rgba(0, 240, 255, .10);
     margin-top: 12px;
     touch-action: none;
+    user-select: none; -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
   p.hint {
     font-size: 12px; opacity: .8; text-align: center;
@@ -46,7 +50,7 @@
 // ---------- board constants ----------
 const COLS = 10, ROWS = 22, VIS = 20, CELL = 30;
 let W = 620, H = 640;
-const BX = 170, BY = 20;              // board origin (visible top-left)
+let BX = 170, BY = 20;              // board origin (visible top-left), per layout
 const LOCK_DELAY = 0.5, MAX_RESETS = 15;
 const DAS = 0.14, ARR = 0.035;        // delayed auto shift
 const SOFT_IV = 0.035;                // soft drop: fixed seconds per cell
@@ -70,15 +74,16 @@ let touchMode = (window.matchMedia && matchMedia('(pointer: coarse)').matches) |
   'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0;
 
 const BTN_PORTRAIT = [
-  { id: 'tL',  x: 46,  y: 668, w: 96, h: 96, label: '◀', hold: 'L' },
-  { id: 'tD',  x: 154, y: 668, w: 96, h: 96, label: '▼', hold: 'D' },
-  { id: 'tR',  x: 262, y: 668, w: 96, h: 96, label: '▶', hold: 'R' },
-  { id: 'tCCW', x: 370, y: 668, w: 96, h: 96, label: '↺' },
-  { id: 'tCW',  x: 478, y: 668, w: 96, h: 96, label: '↻' },
-  { id: 'tHold', x: 100, y: 772, w: 96, h: 96, label: 'HOLD', mag: true },
-  { id: 'tDrop', x: 208, y: 772, w: 96, h: 96, label: 'DROP', mag: true },
-  { id: 'tPause', x: 316, y: 772, w: 96, h: 96, label: '❚❚' },
-  { id: 'tRestart', x: 424, y: 772, w: 96, h: 96, label: '⟳' },
+  { id: 'tL',  x: 10,  y: 804, w: 80, h: 80, label: '◀', hold: 'L' },
+  { id: 'tR',  x: 100, y: 804, w: 80, h: 80, label: '▶', hold: 'R' },
+  { id: 'tCCW', x: 190, y: 804, w: 80, h: 80, label: '↺' },
+  { id: 'tCW',  x: 280, y: 804, w: 80, h: 80, label: '↻' },
+  { id: 'tHold', x: 370, y: 804, w: 80, h: 80, label: 'HOLD', mag: true },
+  { id: 'tD',  x: 10,  y: 894, w: 80, h: 80, label: '▼', hold: 'D' },
+  { id: 'tDrop', x: 100, y: 894, w: 80, h: 80, label: 'DROP', mag: true },
+  { id: 'tPause', x: 190, y: 894, w: 80, h: 80, label: '❚❚' },
+  { id: 'tRestart', x: 280, y: 894, w: 80, h: 80, label: '⟳' },
+  { id: 'tMusic', x: 370, y: 894, w: 80, h: 80, label: '♪' },
 ];
 const BTN_LANDSCAPE = [
   { id: 'tL',  x: 17,  y: 175, w: 90, h: 90, label: '◀', hold: 'L' },
@@ -92,14 +97,15 @@ const BTN_LANDSCAPE = [
   { id: 'tRestart', x: 773, y: 510, w: 90, h: 90, label: '⟳' },
 ];
 
-let layout = { W: W, H: H, zoneOX: 0, btns: [] };
+let layout = { W: W, H: H, zoneOX: 0, bx: BX, by: BY, pPanels: false, btns: [] };
 function computeLayout() {
-  if (!touchMode) return { W: 620, H: 640, zoneOX: 0, btns: [] };
+  if (!touchMode) return { W: 620, H: 640, zoneOX: 0, bx: 170, by: 20, pPanels: false, btns: [] };
   const portrait = (window.matchMedia && matchMedia('(orientation: portrait)').matches) ||
     window.innerHeight >= window.innerWidth;
+  // portrait: narrow full-bleed board with compact side columns + stats row
   return portrait
-    ? { W: 620, H: 880, zoneOX: 0, btns: BTN_PORTRAIT }
-    : { W: 880, H: 640, zoneOX: 130, btns: BTN_LANDSCAPE };
+    ? { W: 460, H: 990, zoneOX: 0, bx: 80, by: 16, pPanels: true, btns: BTN_PORTRAIT }
+    : { W: 880, H: 640, zoneOX: 130, bx: 170, by: 20, pPanels: false, btns: BTN_LANDSCAPE };
 }
 function setTouchMode(on) {
   if (on === touchMode) return;
@@ -113,6 +119,7 @@ let viewScale = 1;
 function resize() {
   layout = computeLayout();
   W = layout.W; H = layout.H;
+  BX = layout.bx; BY = layout.by;
   const availW = Math.max(280, window.innerWidth - 24);
   const availH = Math.max(280, window.innerHeight - 24);
   viewScale = Math.min(availW / W, availH / H, MAX_SCALE);
@@ -602,6 +609,9 @@ window.addEventListener('blur', () => {
 
 // ---------- touch controls (pointer events, exact logical-coord hit-tests) ----------
 window.addEventListener('touchstart', () => setTouchMode(true), { once: true, passive: true });
+// swallow touch defaults on touch devices: no long-press selection/callout,
+// no double-tap zoom, no emulated mouse events fighting the pointer path
+window.addEventListener('touchstart', (e) => { if (touchMode) e.preventDefault(); }, { passive: false });
 window.addEventListener('contextmenu', (e) => { if (touchMode) e.preventDefault(); });
 
 function togglePause() {
@@ -643,6 +653,7 @@ canvas.addEventListener('pointerdown', (e) => {
     else if (b.id === 'tDrop') hardDrop();
     else if (b.id === 'tPause') togglePause();
     else if (b.id === 'tRestart') reset();
+    else if (b.id === 'tMusic') toggleMusic();
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
     return;
   }
@@ -961,26 +972,56 @@ function draw() {
     ctx.fillRect(BX - 7, BY - 7, COLS * CELL + 14, VIS * CELL + 14);
   }
 
-  // left panel: hold + stats
-  panel(20, 64, 130, 92, 'HOLD');
-  if (hold) drawMini(hold, 85, 110);
-  else {
-    ctx.fillStyle = 'rgba(168, 199, 232, 0.35)';
-    ctx.font = '400 12px ' + FONT;
-    ctx.textAlign = 'center';
-    ctx.fillText(touchMode ? 'hold' : 'C — hold', 85, 114);
-    ctx.textAlign = 'left';
-  }
-  stat(200, 'SCORE', String(score).padStart(6, '0'));
-  stat(252, 'LEVEL', String(level));
-  stat(304, 'LINES', String(lines));
-  stat(356, 'BEST', String(high).padStart(6, '0'));
+  // side panels
+  if (layout.pPanels) {
+    // compact portrait: HOLD left, NEXT right, stats as a row under the board
+    panel(6, 70, 64, 64, 'HOLD');
+    if (hold) drawMini(hold, 38, 102);
+    panel(392, 70, 64, 198, 'NEXT');
+    for (let i = 0; i < 3; i++) {
+      if (queue[i]) drawMini(queue[i], 424, 99 + i * 66);
+    }
+    const rows = [
+      ['SCORE', String(score).padStart(6, '0')],
+      ['LEVEL', String(level)],
+      ['LINES', String(lines)],
+      ['BEST', String(high).padStart(6, '0')],
+    ];
+    rows.forEach(([lb, vl], i) => {
+      const x = 16 + i * 112;
+      ctx.fillStyle = 'rgba(126, 243, 255, 0.55)';
+      ctx.font = '600 10px ' + FONT;
+      ctx.fillText(lb, x, 706);
+      ctx.save();
+      ctx.shadowColor = NEON_CYAN;
+      ctx.shadowBlur = 8;
+      ctx.fillStyle = '#f2f7ff';
+      ctx.font = '700 16px ' + FONT;
+      ctx.fillText(vl, x, 728);
+      ctx.restore();
+    });
+  } else {
+    // left panel: hold + stats
+    panel(20, 64, 130, 92, 'HOLD');
+    if (hold) drawMini(hold, 85, 110);
+    else {
+      ctx.fillStyle = 'rgba(168, 199, 232, 0.35)';
+      ctx.font = '400 12px ' + FONT;
+      ctx.textAlign = 'center';
+      ctx.fillText(touchMode ? 'hold' : 'C — hold', 85, 114);
+      ctx.textAlign = 'left';
+    }
+    stat(200, 'SCORE', String(score).padStart(6, '0'));
+    stat(252, 'LEVEL', String(level));
+    stat(304, 'LINES', String(lines));
+    stat(356, 'BEST', String(high).padStart(6, '0'));
 
-  // right panel: next queue (3 previews)
-  for (let i = 0; i < 3; i++) {
-    const y = 64 + i * 104;
-    panel(490, y, 110, 92, i === 0 ? 'NEXT' : null);
-    if (queue[i]) drawMini(queue[i], 545, y + 46);
+    // right panel: next queue (3 previews)
+    for (let i = 0; i < 3; i++) {
+      const y = 64 + i * 104;
+      panel(490, y, 110, 92, i === 0 ? 'NEXT' : null);
+      if (queue[i]) drawMini(queue[i], 545, y + 46);
+    }
   }
 
   ctx.restore();

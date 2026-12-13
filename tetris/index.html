@@ -10,7 +10,7 @@
 <title>TETRIS — NEON</title>
 <style>
   html, body {
-    margin: 0; padding: 0; min-height: 100%;
+    margin: 0; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
     background: radial-gradient(1200px 800px at 50% -10%, #1a0533, #05010d 60%) #05010d;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -18,6 +18,8 @@
     touch-action: none;
     user-select: none; -webkit-user-select: none;
     -webkit-touch-callout: none;
+    min-height: 100%;
+    box-sizing: border-box;
   }
   * { -webkit-tap-highlight-color: transparent; }
   canvas {
@@ -86,15 +88,18 @@ const BTN_PORTRAIT = [
   { id: 'tMusic', x: 370, y: 894, w: 80, h: 80, label: '♪' },
 ];
 const BTN_LANDSCAPE = [
-  { id: 'tL',  x: 17,  y: 175, w: 90, h: 90, label: '◀', hold: 'L' },
-  { id: 'tD',  x: 17,  y: 275, w: 90, h: 90, label: '▼', hold: 'D' },
-  { id: 'tR',  x: 17,  y: 375, w: 90, h: 90, label: '▶', hold: 'R' },
-  { id: 'tCCW', x: 773, y: 10,  w: 90, h: 90, label: '↺' },
-  { id: 'tCW',  x: 773, y: 110, w: 90, h: 90, label: '↻' },
-  { id: 'tDrop', x: 773, y: 210, w: 90, h: 90, label: 'DROP', mag: true },
-  { id: 'tHold', x: 773, y: 310, w: 90, h: 90, label: 'HOLD', mag: true },
-  { id: 'tPause', x: 773, y: 410, w: 90, h: 90, label: '❚❚' },
-  { id: 'tRestart', x: 773, y: 510, w: 90, h: 90, label: '⟳' },
+  // bottom-left cluster: move pair + soft/hard drop pair (as requested)
+  { id: 'tL',  x: 5,   y: 480, w: 70, h: 70, label: '◀', hold: 'L' },
+  { id: 'tR',  x: 85,  y: 480, w: 70, h: 70, label: '▶', hold: 'R' },
+  { id: 'tD',  x: 5,   y: 560, w: 70, h: 70, label: '▼', hold: 'D' },
+  { id: 'tDrop', x: 85, y: 560, w: 70, h: 70, label: 'DROP', mag: true },
+  // right column: rotates, hold, pause, restart, music
+  { id: 'tCCW', x: 825, y: 10,  w: 70, h: 70, label: '↺' },
+  { id: 'tCW',  x: 825, y: 90,  w: 70, h: 70, label: '↻' },
+  { id: 'tHold', x: 825, y: 170, w: 70, h: 70, label: 'HOLD', mag: true },
+  { id: 'tPause', x: 825, y: 250, w: 70, h: 70, label: '❚❚' },
+  { id: 'tRestart', x: 825, y: 330, w: 70, h: 70, label: '⟳' },
+  { id: 'tMusic', x: 825, y: 410, w: 70, h: 70, label: '♪' },
 ];
 
 let layout = { W: W, H: H, zoneOX: 0, bx: BX, by: BY, pPanels: false, btns: [] };
@@ -105,7 +110,7 @@ function computeLayout() {
   // portrait: narrow full-bleed board with compact side columns + stats row
   return portrait
     ? { W: 460, H: 990, zoneOX: 0, bx: 80, by: 16, pPanels: true, btns: BTN_PORTRAIT }
-    : { W: 880, H: 640, zoneOX: 130, bx: 170, by: 20, pPanels: false, btns: BTN_LANDSCAPE };
+    : { W: 940, H: 640, zoneOX: 160, bx: 170, by: 20, pPanels: false, btns: BTN_LANDSCAPE };
 }
 function setTouchMode(on) {
   if (on === touchMode) return;
@@ -120,8 +125,12 @@ function resize() {
   layout = computeLayout();
   W = layout.W; H = layout.H;
   BX = layout.bx; BY = layout.by;
+  // Home-Screen app mode: the status bar / home indicator overlay the webview,
+  // so reserve their height or the board top gets clipped under the clock
+  const SAFE = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) ||
+    navigator.standalone === true ? 96 : 0;
   const availW = Math.max(280, window.innerWidth - 24);
-  const availH = Math.max(280, window.innerHeight - 24);
+  const availH = Math.max(280, window.innerHeight - 24 - SAFE);
   viewScale = Math.min(availW / W, availH / H, MAX_SCALE);
   canvas.style.width = Math.round(W * viewScale) + 'px';
   canvas.style.height = Math.round(H * viewScale) + 'px';

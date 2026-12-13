@@ -5,12 +5,14 @@ Single-file, dependency-free HTML5 canvas games. No build step, no network, no a
 ## Games
 
 - **Neon Asteroids** (`asteroids/`) — vector arcade shooter: inertia physics with friction, screen wrap, hyperspace, UFO saucers, escalating waves, WebAudio SFX. Keyboard + touch (virtual joystick: drag the left half to aim and thrust; PWA-ready for iOS Home Screen app mode).
+- **Tetris — Neon** (`tetris/`) — guideline Tetris: SRS wall kicks, 7-bag randomizer, hold, ghost piece, DAS/ARR, lock delay, procedural synthwave soundtrack. Keyboard + touch (on-screen control bar; PWA-ready, portrait app mode).
+- **Breakout** (`breakout/`) — brick breaker with multi-hit bricks, particle bursts, level ramp, WebAudio SFX. Keyboard/mouse + touch (drag to move, lift to launch; PWA-ready).
 
-More games (Tetris, Breakout) will land here once their mobile builds are polished.
+More games may land here as they get polished.
 
 ## Run locally
 
-Open `asteroids/index.html` directly in a browser, or serve the folder:
+Open any game's `index.html` directly in a browser, or serve the folder:
 
 ```sh
 python3 -m http.server 8765
@@ -23,9 +25,13 @@ then visit <http://localhost:8765/>.
 - **Android:** open the hosted URL in Chrome.
 - **iPhone:** open the hosted URL in Safari → Share → **Add to Home Screen** for a chromeless app-mode launch.
 
-## Controls (Asteroids)
+## Controls
 
-← → / A D rotate · ↑ / W thrust · Space fire · H or Shift hyperspace · Ctrl / Z fine-aim · P pause (resume/restart/quit) · M mute · F fullscreen · touch: drag left half = joystick, FIRE / HYP / pause buttons.
+**Asteroids:** ← → / A D rotate · ↑ / W thrust · Space fire · H or Shift hyperspace · Ctrl / Z fine-aim · P pause (resume/restart/quit) · M mute · F fullscreen · touch: drag left half = joystick, FIRE / HYP / pause buttons.
+
+**Tetris:** ← → move · ↓ soft drop · Space hard drop · ↑ / X rotate CW · Z rotate CCW · C / Shift hold · M music · P pause · R restart · touch: on-screen bar (◀ ▼ ▶ · ↺ ↻ · HOLD · DROP · pause · restart).
+
+**Breakout:** mouse or ← → / A D move · Space / click launch · P pause · R restart · touch: drag to move, lift finger to launch, ❚❚ button to pause.
 
 ## Notes
 

@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href='data:application/manifest+json,{"name":"Breakout","short_name":"Breakout","display":"standalone","orientation":"any","start_url":".","background_color":"%2305070f","theme_color":"%2305070f"}'>
+<title>Breakout</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #05070f;
+    display: flex; align-items: center; justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    overflow: hidden;
+    touch-action: none;
+  }
+  * { -webkit-tap-highlight-color: transparent; }
+  canvas {
+    /* 121vh keeps the 4:3 board inside the viewport even in landscape phones */
+    width: min(96vw, 800px, 121vh);
+    aspect-ratio: 4 / 3;
+    border-radius: 10px;
+    box-shadow: 0 0 60px rgba(80, 140, 255, .18);
+    cursor: none;
+    touch-action: none;
+  }
+  #tPause {
+    display: none; position: fixed; z-index: 10;
+    top: calc(12px + env(safe-area-inset-top)); right: 14px;
+    width: 46px; height: 46px; align-items: center; justify-content: center;
+    border: 2px solid rgba(125, 216, 255, .8); border-radius: 50%;
+    background: rgba(8, 16, 32, .5); color: #aefcff;
+    font: bold 13px -apple-system, BlinkMacSystemFont, sans-serif;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    touch-action: none; box-shadow: 0 0 12px rgba(80, 140, 255, .3);
+  }
+  body.touch #tPause { display: flex; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="tPause">❚❚</div>
+<script>
+"use strict";
+
+// ---------- setup ----------
+const W = 800, H = 600;
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const DPR = Math.min(window.devicePixelRatio || 1, 2);
+canvas.width = W * DPR;
+canvas.height = H * DPR;
+
+const STATE = { READY: 'ready', PLAY: 'play', PAUSE: 'pause', OVER: 'over' };
+
+const paddle = { w: 110, h: 14, x: W / 2 - 55, y: H - 36, speed: 640 };
+const ball   = { x: W / 2, y: 0, vx: 0, vy: 0, r: 8, speed: 330, stuck: true };
+
+let state = STATE.READY;
+let bricks = [];
+let particles = [];
+let score = 0, lives = 3, level = 1;
+let high = +(localStorage.getItem('breakout.high') || 0);
+let shake = 0;
+
+const ROW_HUES = [350, 25, 55, 140, 200, 265, 300];
+const COLS = 10;
+
+// ---------- audio (tiny synth, no assets) ----------
+let actx = null;
+function beep(freq, dur = 0.06, type = 'square', vol = 0.05, slideTo = 0) {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+    const t = actx.currentTime;
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(actx.destination);
+    o.start(t); o.stop(t + dur);
+  } catch (e) { /* audio unavailable — game stays playable */ }
+}
+function sfx(name) {
+  if (name === 'wall')   beep(210, 0.045, 'square', 0.035);
+  if (name === 'paddle') beep(300, 0.055, 'triangle', 0.06);
+  if (name === 'brick')  beep(480 + level * 20, 0.05, 'square', 0.045);
+  if (name === 'crack')  beep(180, 0.05, 'sawtooth', 0.03);
+  if (name === 'lose')   beep(320, 0.5, 'sawtooth', 0.06, 60);
+  if (name === 'launch') beep(392, 0.09, 'triangle', 0.05, 520);
+  if (name === 'level') {
+    [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.12, 'triangle', 0.06), i * 90));
+  }
+  if (name === 'over') {
+    [392, 330, 262, 196].forEach((f, i) => setTimeout(() => beep(f, 0.22, 'sawtooth', 0.05), i * 160));
+  }
+}
+
+// ---------- level ----------
+function levelConfig(l) {
+  return {
+    rows: Math.min(4 + l, 7),
+    speed: 330 + (l - 1) * 28,
+  };
+}
+
+function buildLevel() {
+  bricks = [];
+  const cfg = levelConfig(level);
+  const margin = 40, gap = 6, top = 84, bh = 22;
+  const bw = (W - margin * 2 - gap * (COLS - 1)) / COLS;
+  for (let r = 0; r < cfg.rows; r++) {
+    for (let c = 0; c < COLS; c++) {
+      let hp = 1;
+      if (level >= 2 && r < 2) hp = 2;
+      if (level >= 4 && r === 0) hp = 3;
+      bricks.push({
+        x: margin + c * (bw + gap), y: top + r * (bh + gap),
+        w: bw, h: bh, hp, maxHp: hp,
+        hue: ROW_HUES[r % ROW_HUES.length],
+        points: (cfg.rows - r) * 10 + (hp - 1) * 25,
+      });
+    }
+  }
+  ball.speed = cfg.speed;
+  resetBall();
+}
+
+function resetBall() {
+  ball.stuck = true;
+  ball.vx = 0; ball.vy = 0;
+  ball.x = paddle.x + paddle.w / 2;
+  ball.y = paddle.y - ball.r - 1;
+}
+
+function launch() {
+  if (!ball.stuck) return;
+  ball.stuck = false;
+  const a = (Math.random() * 0.9 - 0.45); // ±~26° from vertical
+  ball.vx = Math.sin(a) * ball.speed;
+  ball.vy = -Math.cos(a) * ball.speed;
+  state = STATE.PLAY;
+  sfx('launch');
+}
+
+function restart() {
+  score = 0; lives = 3; level = 1;
+  particles = [];
+  buildLevel();
+  state = STATE.READY;
+}
+
+// ---------- particles ----------
+function burst(x, y, hue, n = 14) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const s = 60 + Math.random() * 220;
+    particles.push({
+      x, y,
+      vx: Math.cos(a) * s, vy: Math.sin(a) * s - 60,
+      life: 0.5 + Math.random() * 0.4, t: 0,
+      hue: hue + Math.random() * 30 - 15,
+      size: 2 + Math.random() * 3,
+    });
+  }
+}
+
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.t += dt;
+    if (p.t >= p.life) { particles.splice(i, 1); continue; }
+    p.vy += 500 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+  }
+}
+
+// ---------- physics ----------
+function movePaddle(dt) {
+  let dx = 0;
+  if (keys.ArrowLeft || keys.a || keys.A) dx -= 1;
+  if (keys.ArrowRight || keys.d || keys.D) dx += 1;
+  if (dx !== 0) {
+    mouseActive = false; // keyboard owns the paddle; don't snap back to mouse
+    paddle.x += dx * paddle.speed * dt;
+  } else if (mouseActive) {
+    const target = mouseX - paddle.w / 2;
+    paddle.x += (target - paddle.x) * Math.min(1, dt * 18);
+  }
+  paddle.x = Math.max(6, Math.min(W - paddle.w - 6, paddle.x));
+}
+
+function updateBall(dt) {
+  if (ball.stuck) {
+    ball.x = paddle.x + paddle.w / 2;
+    ball.y = paddle.y - ball.r - 1;
+    return;
+  }
+  // substep so a fast ball can't tunnel through bricks/paddle
+  const dist = Math.hypot(ball.vx, ball.vy) * dt;
+  const steps = Math.max(1, Math.ceil(dist / (ball.r * 0.7)));
+  for (let i = 0; i < steps; i++) {
+    ball.x += ball.vx * dt / steps;
+    ball.y += ball.vy * dt / steps;
+    collide();
+    if (state !== STATE.PLAY) return; // ball lost mid-step
+  }
+}
+
+function collide() {
+  // walls
+  if (ball.x - ball.r < 0)      { ball.x = ball.r; ball.vx = Math.abs(ball.vx); sfx('wall'); }
+  else if (ball.x + ball.r > W) { ball.x = W - ball.r; ball.vx = -Math.abs(ball.vx); sfx('wall'); }
+  if (ball.y - ball.r < 0)      { ball.y = ball.r; ball.vy = Math.abs(ball.vy); sfx('wall'); }
+
+  // paddle — bounce angle depends on where it lands
+  if (ball.vy > 0 &&
+      ball.y + ball.r >= paddle.y &&
+      ball.y - ball.r <= paddle.y + paddle.h &&
+      ball.x >= paddle.x - ball.r &&
+      ball.x <= paddle.x + paddle.w + ball.r) {
+    const rel = Math.max(-1, Math.min(1,
+      (ball.x - (paddle.x + paddle.w / 2)) / (paddle.w / 2)));
+    const angle = rel * 1.05; // up to ~60°
+    ball.speed = Math.min(ball.speed * 1.012, 640);
+    ball.vx = Math.sin(angle) * ball.speed;
+    ball.vy = -Math.cos(angle) * ball.speed;
+    ball.y = paddle.y - ball.r - 0.5;
+    sfx('paddle');
+  }
+
+  // bricks — one per substep is enough
+  for (let i = 0; i < bricks.length; i++) {
+    const b = bricks[i];
+    const cx = Math.max(b.x, Math.min(ball.x, b.x + b.w));
+    const cy = Math.max(b.y, Math.min(ball.y, b.y + b.h));
+    const dx = ball.x - cx, dy = ball.y - cy;
+    if (dx * dx + dy * dy > ball.r * ball.r) continue;
+
+    // resolve along smallest penetration axis
+    const overlapX = ball.r - Math.abs(dx);
+    const overlapY = ball.r - Math.abs(dy);
+    if (Math.abs(dx) > Math.abs(dy)) {
+      ball.vx = dx > 0 ? Math.abs(ball.vx) : -Math.abs(ball.vx);
+      ball.x += dx > 0 ? overlapX : -overlapX;
+    } else {
+      ball.vy = dy > 0 ? Math.abs(ball.vy) : -Math.abs(ball.vy);
+      ball.y += dy > 0 ? overlapY : -overlapY;
+    }
+
+    b.hp--;
+    if (b.hp <= 0) {
+      bricks.splice(i, 1);
+      score += b.points;
+      burst(b.x + b.w / 2, b.y + b.h / 2, b.hue);
+      shake = Math.min(shake + 3, 7);
+      sfx('brick');
+      if (bricks.length === 0) {
+        level++;
+        score += 100 * level;
+        sfx('level');
+        buildLevel();
+        state = STATE.READY;
+      }
+    } else {
+      sfx('crack');
+    }
+    return;
+  }
+
+  // lost the ball
+  if (ball.y - ball.r > H) {
+    lives--;
+    sfx('lose');
+    shake = 10;
+    if (lives <= 0) {
+      state = STATE.OVER;
+      if (score > high) { high = score; localStorage.setItem('breakout.high', String(high)); }
+      setTimeout(() => sfx('over'), 350);
+    } else {
+      resetBall();
+      state = STATE.READY;
+    }
+  }
+}
+
+// ---------- input ----------
+const keys = {};
+let mouseX = W / 2, mouseActive = false;
+
+// touch-device detection: shows the pause button + swaps overlay hints
+let touchMode = (window.matchMedia && matchMedia('(pointer: coarse)').matches) ||
+  'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0;
+function setTouchMode(on) {
+  if (on === touchMode) return;
+  touchMode = on;
+  document.body.classList.toggle('touch', on);
+}
+if (touchMode) document.body.classList.add('touch');
+window.addEventListener('touchstart', () => setTouchMode(true), { once: true, passive: true });
+window.addEventListener('contextmenu', (e) => { if (touchMode) e.preventDefault(); });
+
+document.getElementById('tPause').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (state === STATE.PLAY) state = STATE.PAUSE;
+  else if (state === STATE.PAUSE) state = STATE.PLAY;
+});
+
+function toGameX(clientX) {
+  const r = canvas.getBoundingClientRect();
+  return (clientX - r.left) * (W / r.width);
+}
+
+window.addEventListener('keydown', (e) => {
+  keys[e.key] = true;
+  if (e.key === ' ' || e.code === 'Space') {
+    e.preventDefault();
+    if (state === STATE.READY) launch();
+    else if (state === STATE.OVER) restart();
+  }
+  if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+    if (state === STATE.PLAY) state = STATE.PAUSE;
+    else if (state === STATE.PAUSE) state = STATE.PLAY;
+  }
+  if (e.key === 'r' || e.key === 'R') restart();
+});
+window.addEventListener('keyup', (e) => { keys[e.key] = false; });
+
+canvas.addEventListener('mousemove', (e) => {
+  mouseX = toGameX(e.clientX);
+  mouseActive = true;
+});
+canvas.addEventListener('mousedown', () => {
+  if (state === STATE.READY) launch();
+  else if (state === STATE.OVER) restart();
+  else if (state === STATE.PAUSE) state = STATE.PLAY;
+});
+canvas.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  mouseX = toGameX(e.touches[0].clientX);
+  mouseActive = true;
+}, { passive: false });
+// drag to position the paddle; launch / resume / restart happens on finger lift,
+// so a tap-drag-release flow works and an accidental tap can't launch mid-drag
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  mouseX = toGameX(e.touches[0].clientX);
+  mouseActive = true;
+}, { passive: false });
+canvas.addEventListener('touchend', () => {
+  if (state === STATE.READY) launch();
+  else if (state === STATE.OVER) restart();
+  else if (state === STATE.PAUSE) state = STATE.PLAY;
+}, { passive: true });
+window.addEventListener('blur', () => { if (state === STATE.PLAY) state = STATE.PAUSE; });
+
+// ---------- drawing ----------
+function rr(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawHeart(cx, cy, s, filled) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(s / 16, s / 16);
+  ctx.beginPath();
+  ctx.moveTo(0, 5);
+  ctx.bezierCurveTo(-9, -4, -4, -11, 0, -5);
+  ctx.bezierCurveTo(4, -11, 9, -4, 0, 5);
+  ctx.closePath();
+  if (filled) { ctx.fillStyle = '#ff5577'; ctx.fill(); }
+  else { ctx.strokeStyle = 'rgba(255,85,119,.35)'; ctx.lineWidth = 1.5; ctx.stroke(); }
+  ctx.restore();
+}
+
+function overlay(title, lines) {
+  ctx.fillStyle = 'rgba(5, 7, 15, 0.72)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#eaf2ff';
+  ctx.font = '700 52px -apple-system, BlinkMacSystemFont, sans-serif';
+  ctx.fillText(title, W / 2, H / 2 - 46);
+  ctx.font = '400 18px -apple-system, BlinkMacSystemFont, sans-serif';
+  ctx.fillStyle = '#9fb3d9';
+  lines.forEach((ln, i) => ctx.fillText(ln, W / 2, H / 2 + i * 28));
+  ctx.textAlign = 'left';
+}
+
+function draw() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  // background
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#0b1026');
+  g.addColorStop(1, '#05070f');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  // screen shake
+  if (shake > 0) {
+    ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    shake *= 0.86;
+    if (shake < 0.4) shake = 0;
+  }
+
+  // bricks
+  for (const b of bricks) {
+    const light = 38 + b.hp * 9;
+    ctx.fillStyle = `hsl(${b.hue}, 72%, ${light}%)`;
+    rr(b.x, b.y, b.w, b.h, 4);
+    ctx.fill();
+    // top shine
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    rr(b.x + 2, b.y + 2, b.w - 4, 5, 2);
+    ctx.fill();
+    // cracks on damaged bricks
+    if (b.hp < b.maxHp) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(b.x + b.w * 0.3, b.y + 3);
+      ctx.lineTo(b.x + b.w * 0.45, b.y + b.h * 0.55);
+      ctx.lineTo(b.x + b.w * 0.35, b.y + b.h - 3);
+      ctx.moveTo(b.x + b.w * 0.62, b.y + b.h * 0.3);
+      ctx.lineTo(b.x + b.w * 0.72, b.y + b.h - 4);
+      ctx.stroke();
+    }
+  }
+
+  // particles
+  for (const p of particles) {
+    const a = 1 - p.t / p.life;
+    ctx.fillStyle = `hsla(${p.hue}, 85%, 62%, ${a})`;
+    ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+  }
+
+  // paddle
+  const pg = ctx.createLinearGradient(0, paddle.y, 0, paddle.y + paddle.h);
+  pg.addColorStop(0, '#7dd8ff');
+  pg.addColorStop(1, '#2f7fd4');
+  ctx.fillStyle = pg;
+  rr(paddle.x, paddle.y, paddle.w, paddle.h, 7);
+  ctx.fill();
+
+  // ball
+  ctx.save();
+  ctx.shadowColor = '#bfe3ff';
+  ctx.shadowBlur = 14;
+  ctx.fillStyle = '#f4f9ff';
+  ctx.beginPath();
+  ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // HUD
+  ctx.textAlign = 'left';
+  ctx.font = '600 16px -apple-system, BlinkMacSystemFont, sans-serif';
+  ctx.fillStyle = '#c7d6f2';
+  ctx.fillText('SCORE ' + String(score).padStart(6, '0'), 16, 28);
+  ctx.textAlign = 'center';
+  ctx.fillText('LEVEL ' + level, W / 2, 28);
+  ctx.textAlign = 'right';
+  ctx.fillText('BEST ' + String(high).padStart(6, '0'), W - 16, 28);
+  for (let i = 0; i < 3; i++) drawHeart(W - 120 + i * 22, 52, 16, i < lives);
+  ctx.textAlign = 'left';
+
+  // state overlays
+  if (state === STATE.READY) {
+    overlay(level === 1 && score === 0 ? 'BREAKOUT' : 'LEVEL ' + level,
+      touchMode ? [
+        'Tap to launch',
+        'Drag to move · ❚❚ to pause',
+      ] : [
+        'Click or press SPACE to launch',
+        'Mouse or ← → / A D to move · P to pause · R to restart',
+      ]);
+  } else if (state === STATE.PAUSE) {
+    overlay('PAUSED', [touchMode ? 'Tap to resume' : 'Press P or click to resume']);
+  } else if (state === STATE.OVER) {
+    overlay('GAME OVER', [
+      'Final score: ' + score + (score >= high && score > 0 ? '  — new best!' : ''),
+      touchMode ? 'Tap to play again' : 'Press SPACE or click to play again',
+    ]);
+  }
+}
+
+// ---------- main loop ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 1 / 30);
+  last = now;
+  if (state === STATE.PLAY || state === STATE.READY) {
+    movePaddle(dt);
+    updateBall(dt);
+    updateParticles(dt);
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+
+buildLevel();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

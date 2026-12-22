@@ -4,6 +4,7 @@ Single-file, dependency-free HTML5 canvas games. No build step, no network, no a
 
 ## Games
 
+- **Flappy — Neon** (`flappy/`) — endless flappy-bird clone: tap/space to flap, procedural neon pipes, shrinking gap + speed ramp, WebAudio SFX, localStorage best score. Keyboard + touch (tap anywhere; PWA-ready).
 - **Neon Asteroids** (`asteroids/`) — vector arcade shooter: inertia physics with friction, screen wrap, hyperspace, UFO saucers, escalating waves, WebAudio SFX. Keyboard + touch (virtual joystick: drag the left half to aim and thrust; PWA-ready for iOS Home Screen app mode).
 - **Tetris — Neon** (`tetris/`) — guideline Tetris: SRS wall kicks, 7-bag randomizer, hold, ghost piece, DAS/ARR, lock delay, procedural synthwave soundtrack. Keyboard + touch (on-screen control bar; PWA-ready, portrait app mode).
 - **Breakout** (`breakout/`) — brick breaker with multi-hit bricks, particle bursts, level ramp, WebAudio SFX. Keyboard/mouse + touch (drag to move, lift to launch; PWA-ready).
@@ -26,6 +27,8 @@ then visit <http://localhost:8765/>.
 - **iPhone:** open the hosted URL in Safari → Share → **Add to Home Screen** for a chromeless app-mode launch.
 
 ## Controls
+
+**Flappy:** Space / ↑ / W / tap flap · P pause · R restart · Q title · M mute · F fullscreen · mouse double-click fullscreen.
 
 **Asteroids:** ← → / A D rotate · ↑ / W thrust · Space fire · H or Shift hyperspace · Ctrl / Z fine-aim · P pause (resume/restart/quit) · M mute · F fullscreen · touch: drag left half = joystick, FIRE / HYP / pause buttons.
 

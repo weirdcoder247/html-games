@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>FLAPPY — NEON</title>
+<style>
+  html, body { margin:0; height:100%; background:#04060c; overflow:hidden;
+    -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  body { display:flex; align-items:center; justify-content:center; }
+  canvas { display:block; touch-action:manipulation; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+// ---------- logical coords ----------
+const LW = 420, LH = 640;
+const GROUND = 64;
+const GRAV = 1500, FLAP = -430;
+const PIPE_W = 64, SPACE = 232;
+const GAP0 = 172, GAPMIN = 136;
+const SPD0 = 138, SPDMAX = 218;
+const BIRD_X = 112, BIRD_R = 13;
+const STEP = 1 / 120;
+const MAX_SCALE = 2;
+
+const cv = document.getElementById("c"), cx = cv.getContext("2d");
+let fit = 1;
+function isFS() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  fit = Math.min(window.innerWidth / LW, window.innerHeight / LH);
+  if (!isFS()) fit = Math.min(fit, MAX_SCALE);
+  cv.style.width = (LW * fit) + "px";
+  cv.style.height = (LH * fit) + "px";
+  cv.width = Math.round(LW * fit * dpr);
+  cv.height = Math.round(LH * fit * dpr);
+  cx.setTransform(fit * dpr, 0, 0, fit * dpr, 0, 0);
+}
+function toggleFS() {
+  if (isFS()) { (document.exitFullscreen || document.webkitExitFullscreen || function(){}).call(document); }
+  else { (cv.requestFullscreen || cv.webkitRequestFullscreen || function(){}).call(cv); }
+}
+document.addEventListener("fullscreenchange", resize);
+document.addEventListener("webkitfullscreenchange", resize);
+window.addEventListener("resize", resize);
+resize();
+
+// ---------- audio (WebAudio beeps, no assets) ----------
+let AC = null, muted = false;
+function audio() {
+  if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; } }
+  if (AC && AC.state === "suspended") AC.resume();
+  return AC;
+}
+function beep(freq, dur, type, vol, slide) {
+  if (muted) return;
+  const ac = audio(); if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type || "square"; o.frequency.value = freq;
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, freq + slide), ac.currentTime + dur);
+  g.gain.value = vol || 0.08;
+  g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
+  o.connect(g); g.connect(ac.destination);
+  o.start(); o.stop(ac.currentTime + dur);
+}
+function noiseHit() {
+  if (muted) return;
+  const ac = audio(); if (!ac) return;
+  const len = Math.floor(ac.sampleRate * 0.25);
+  const buf = ac.createBuffer(1, len, ac.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const s = ac.createBufferSource(), g = ac.createGain();
+  s.buffer = buf; g.gain.value = 0.22;
+  s.connect(g); g.connect(ac.destination); s.start();
+  beep(120, 0.3, "sawtooth", 0.1, -80);
+}
+const sFlap  = () => beep(520, 0.09, "square", 0.06, 260);
+const sScore = () => { beep(880, 0.08, "square", 0.06); setTimeout(() => beep(1320, 0.1, "square", 0.06), 70); };
+const sDie   = () => noiseHit();
+
+// ---------- state ----------
+let state = "title"; // title | play | dead | pause
+let bird = null, pipes = [], score = 0, spd = SPD0, groundOff = 0, wingT = 0, deadT = 0, newBest = false, stars;
+stars = [];
+for (let i = 0; i < 70; i++) stars.push({ x: Math.random() * LW, y: Math.random() * (LH - GROUND), r: Math.random() * 1.6 + 0.4, p: Math.random() * 6.28 });
+
+function loadBest() { try { return parseInt(localStorage.getItem("flappy-best") || "0", 10) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem("flappy-best", String(v)); } catch (e) {} }
+let best = loadBest();
+
+// on-screen error display: a black screen should never hide a crash
+window.addEventListener("error", (e) => {
+  try {
+    cx.setTransform(1, 0, 0, 1, 0, 0);
+    cx.fillStyle = "#04060c"; cx.fillRect(0, 0, cv.width, cv.height);
+    cx.setTransform(fit * (window.devicePixelRatio || 1), 0, 0, fit * (window.devicePixelRatio || 1), 0, 0);
+    neon("CRASH", LW / 2, LH / 2 - 20, 34, "#ff2d78");
+    neon(String(e.message).slice(0, 60), LW / 2, LH / 2 + 20, 14, "#eafcff");
+  } catch (e2) {}
+});
+
+function reset() {
+  bird = { y: LH * 0.42, vy: 0, rot: 0 };
+  pipes = []; score = 0; spd = SPD0; groundOff = 0; wingT = 0; deadT = 0; newBest = false;
+  spawnPipe(LW + 60);
+  spawnPipe(LW + 60 + SPACE);
+}
+function gapSize() { return Math.max(GAPMIN, GAP0 - score * 1.4); }
+function spawnPipe(x) {
+  const g = gapSize();
+  const lo = 70 + g / 2, hi = LH - GROUND - 40 - g / 2;
+  pipes.push({ x, gapY: lo + Math.random() * (hi - lo), scored: false });
+}
+function flap() {
+  if (state === "title") { reset(); state = "play"; sFlap(); bird.vy = FLAP * 0.8; return; }
+  if (state === "play") { bird.vy = FLAP; sFlap(); return; }
+  if (state === "dead" && deadT > 0.5) { reset(); state = "play"; sFlap(); bird.vy = FLAP * 0.8; }
+}
+
+// ---------- update ----------
+function update(dt) {
+  wingT += dt;
+  if (state === "dead") { deadT += dt; return; }
+  if (state !== "play") return;
+
+  spd = Math.min(SPDMAX, SPD0 + score * 2);
+  groundOff = (groundOff + spd * dt) % 24;
+
+  for (const p of pipes) p.x -= spd * dt;
+  while (pipes.length && pipes[0].x < -PIPE_W - 10) pipes.shift();
+  const last = pipes[pipes.length - 1];
+  if (last.x < LW - SPACE) spawnPipe(last.x + SPACE);
+
+  bird.vy += GRAV * dt;
+  bird.y += bird.vy * dt;
+  bird.rot = Math.max(-0.5, Math.min(1.25, bird.vy / 550));
+  if (bird.y < BIRD_R) { bird.y = BIRD_R; bird.vy = 0; }
+
+  // ground death
+  if (bird.y + BIRD_R >= LH - GROUND) { bird.y = LH - GROUND - BIRD_R; die(); return; }
+
+  // pipe collision + score
+  for (const p of pipes) {
+    const g = gapSize(), top = p.gapY - g / 2, bot = p.gapY + g / 2;
+    if (BIRD_X + BIRD_R - 3 > p.x && BIRD_X - BIRD_R + 3 < p.x + PIPE_W) {
+      if (bird.y - BIRD_R + 3 < top || bird.y + BIRD_R - 3 > bot) { die(); return; }
+    }
+    if (!p.scored && p.x + PIPE_W < BIRD_X - BIRD_R) { p.scored = true; score++; sScore(); }
+  }
+}
+function die() {
+  state = "dead"; deadT = 0; sDie();
+  if (score > best) { best = score; newBest = true; saveBest(score); }
+}
+
+// ---------- draw ----------
+function neon(text, x, y, size, color, align) {
+  cx.save();
+  cx.font = "bold " + size + "px 'Courier New', monospace";
+  cx.textAlign = align || "center";
+  cx.shadowColor = color; cx.shadowBlur = 18;
+  cx.fillStyle = color;
+  cx.fillText(text, x, y);
+  cx.restore();
+}
+function draw() {
+  // bg
+  cx.fillStyle = "#04060c";
+  cx.fillRect(0, 0, LW, LH);
+  // stars
+  for (const s of stars) {
+    const a = 0.35 + 0.3 * Math.sin(wingT * 2 + s.p);
+    cx.fillStyle = "rgba(125,249,255," + a.toFixed(2) + ")";
+    cx.fillRect(s.x, s.y, s.r, s.r);
+  }
+  // pipes
+  for (const p of pipes) {
+    const g = gapSize(), top = p.gapY - g / 2, bot = p.gapY + g / 2;
+    cx.save();
+    cx.shadowColor = "#ff2d78"; cx.shadowBlur = 14;
+    cx.fillStyle = "#12060e";
+    cx.strokeStyle = "#ff2d78"; cx.lineWidth = 2.5;
+    // top pipe
+    cx.fillRect(p.x, 0, PIPE_W, top);
+    cx.strokeRect(p.x, -4, PIPE_W, top + 4);
+    cx.fillRect(p.x - 5, top - 18, PIPE_W + 10, 18);
+    cx.strokeRect(p.x - 5, top - 18, PIPE_W + 10, 18);
+    // bottom pipe
+    cx.fillRect(p.x, bot, PIPE_W, LH - GROUND - bot);
+    cx.strokeRect(p.x, bot, PIPE_W, LH - GROUND - bot + 4);
+    cx.fillRect(p.x - 5, bot, PIPE_W + 10, 18);
+    cx.strokeRect(p.x - 5, bot, PIPE_W + 10, 18);
+    cx.restore();
+  }
+  // ground
+  cx.save();
+  cx.shadowColor = "#2affd5"; cx.shadowBlur = 10;
+  cx.strokeStyle = "#2affd5"; cx.lineWidth = 2;
+  cx.beginPath(); cx.moveTo(0, LH - GROUND); cx.lineTo(LW, LH - GROUND); cx.stroke();
+  cx.restore();
+  cx.strokeStyle = "rgba(42,255,213,0.25)"; cx.lineWidth = 1;
+  for (let x = -groundOff; x < LW; x += 24) {
+    cx.beginPath(); cx.moveTo(x, LH - GROUND + 6); cx.lineTo(x + 12, LH - 6); cx.stroke();
+  }
+  // bird
+  if (bird) {
+    cx.save();
+    cx.translate(BIRD_X, bird.y);
+    cx.rotate(bird.rot);
+    cx.shadowColor = "#7df9ff"; cx.shadowBlur = 16;
+    cx.fillStyle = "#7df9ff";
+    cx.beginPath(); cx.arc(0, 0, BIRD_R, 0, 6.283); cx.fill();
+    // wing
+    const w = Math.sin(wingT * (state === "play" ? 26 : 8)) * 5;
+    cx.fillStyle = "#3ec9dc";
+    cx.beginPath(); cx.ellipse(-4, 2 + w * 0.4, 8, 4.5, -0.4 + w * 0.06, 0, 6.283); cx.fill();
+    // eye
+    cx.shadowBlur = 0;
+    cx.fillStyle = "#04060c";
+    cx.beginPath(); cx.arc(6, -4, 3.4, 0, 6.283); cx.fill();
+    cx.fillStyle = "#eafcff";
+    cx.beginPath(); cx.arc(7, -4.6, 1.3, 0, 6.283); cx.fill();
+    // beak
+    cx.fillStyle = "#ffb347";
+    cx.beginPath(); cx.moveTo(11, 0); cx.lineTo(20, 3); cx.lineTo(11, 6); cx.closePath(); cx.fill();
+    cx.restore();
+  }
+  // score
+  if (state === "play" || state === "dead") neon(String(score), LW / 2, 74, 52, "#eafcff");
+
+  if (state === "title") {
+    neon("FLAPPY", LW / 2, LH * 0.3, 58, "#7df9ff");
+    neon("NEON", LW / 2, LH * 0.3 + 44, 26, "#ff2d78");
+    const pulse = 0.6 + 0.4 * Math.sin(wingT * 4);
+    cx.globalAlpha = pulse;
+    neon("TAP or SPACE to flap", LW / 2, LH * 0.58, 20, "#aefcff");
+    cx.globalAlpha = 1;
+    neon("BEST " + best, LW / 2, LH * 0.68, 20, "#2affd5");
+    neon("P pause · M mute · F fullscreen", LW / 2, LH - 28, 14, "#5b7a8c");
+  } else if (state === "dead") {
+    cx.fillStyle = "rgba(4,6,12,0.55)";
+    cx.fillRect(0, 0, LW, LH);
+    neon("GAME OVER", LW / 2, LH * 0.36, 44, "#ff2d78");
+    neon("SCORE " + score, LW / 2, LH * 0.47, 26, "#eafcff");
+    if (newBest) neon("NEW BEST!", LW / 2, LH * 0.53, 22, "#2affd5");
+    else neon("BEST " + best, LW / 2, LH * 0.53, 20, "#5b7a8c");
+    if (deadT > 0.5) {
+      const pulse = 0.6 + 0.4 * Math.sin(wingT * 4);
+      cx.globalAlpha = pulse;
+      neon("TAP to retry · Q for title", LW / 2, LH * 0.64, 19, "#aefcff");
+      cx.globalAlpha = 1;
+    }
+  } else if (state === "pause") {
+    cx.fillStyle = "rgba(4,6,12,0.7)";
+    cx.fillRect(0, 0, LW, LH);
+    neon("PAUSED", LW / 2, LH * 0.4, 46, "#7df9ff");
+    neon("P resume · R restart · Q title", LW / 2, LH * 0.5, 19, "#aefcff");
+  }
+}
+
+// ---------- loop (fixed timestep) ----------
+let last = performance.now() / 1000, acc = 0;
+function frame(nowMs) {
+  const now = nowMs / 1000;
+  let dt = now - last; last = now;
+  if (dt > 0.25) dt = 0.25;
+  acc += dt;
+  while (acc >= STEP) { update(STEP); acc -= STEP; }
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- input ----------
+function toTitle() { state = "title"; bird = null; }
+window.addEventListener("keydown", (e) => {
+  if (e.repeat) return;
+  const k = e.code;
+  if (k === "Space" || k === "ArrowUp" || k === "KeyW") { e.preventDefault(); flap(); }
+  else if (k === "KeyP") {
+    if (state === "play") state = "pause";
+    else if (state === "pause") state = "play";
+  }
+  else if (k === "KeyR") { if (state === "play" || state === "dead" || state === "pause") { reset(); state = "play"; } }
+  else if (k === "KeyQ") { if (state === "dead" || state === "pause") toTitle(); }
+  else if (k === "KeyM") { muted = !muted; }
+  else if (k === "KeyF") { toggleFS(); }
+});
+let lastTap = { t: 0, x: 0, y: 0 };
+cv.addEventListener("pointerdown", (e) => {
+  e.preventDefault(); audio();
+  const now = performance.now();
+  if (e.pointerType === "mouse" && now - lastTap.t < 300 &&
+      Math.abs(e.clientX - lastTap.x) < 8 && Math.abs(e.clientY - lastTap.y) < 8) {
+    lastTap.t = 0; toggleFS(); return;
+  }
+  lastTap = { t: now, x: e.clientX, y: e.clientY };
+  flap();
+});
+</script>
+</body>
+</html>

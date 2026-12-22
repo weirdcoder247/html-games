@@ -343,6 +343,7 @@ window.addEventListener('keydown', (e) => {
   keys[e.key] = true;
   if (e.key === 'f' || e.key === 'F') { if (!e.repeat) toggleFS(); return; }
   if (e.key === 'q' || e.key === 'Q') { if (!e.repeat) restart(); return; }
+  if (e.key === 'l' || e.key === 'L') { if (!e.repeat) window.location.href = '../'; return; }
   if (e.key === ' ' || e.code === 'Space') {
     e.preventDefault();
     if (state === STATE.READY) launch();

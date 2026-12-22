@@ -650,11 +650,12 @@ window.addEventListener('keydown', (e) => {
     if (sfxBus) sfxBus.gain.value = muted ? 0 : 0.5;
   }
   if (e.code === 'KeyF') toggleFullscreen();
+  if (e.code === 'KeyL') { window.location.href = '../'; }
   if (state === STATE.PLAY && e.code === 'KeyP') { paused = !paused; setThrustSound(false); }
+  if (e.code === 'KeyQ') { if (state !== STATE.TITLE) quitToTitle(); }
   if (paused && state === STATE.PLAY) {
     if (e.code === 'Enter') paused = false;
     if (e.code === 'KeyR') startGame();
-    if (e.code === 'KeyQ') quitToTitle();
   }
   if (!paused && state === STATE.PLAY && (e.code === 'KeyH' || e.code === 'ShiftLeft')) hyperspace();
   if ((state === STATE.TITLE || state === STATE.OVER) && (e.code === 'Enter' || e.code === 'Space')) startGame();

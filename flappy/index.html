@@ -242,7 +242,7 @@ function draw() {
     neon("TAP or SPACE to flap", LW / 2, LH * 0.58, 20, "#aefcff");
     cx.globalAlpha = 1;
     neon("BEST " + best, LW / 2, LH * 0.68, 20, "#2affd5");
-    neon("P pause · M mute · F fullscreen", LW / 2, LH - 28, 14, "#5b7a8c");
+    neon("P pause · M mute · F fullscreen · L list", LW / 2, LH - 28, 14, "#5b7a8c");
   } else if (state === "dead") {
     cx.fillStyle = "rgba(4,6,12,0.55)";
     cx.fillRect(0, 0, LW, LH);
@@ -289,6 +289,7 @@ window.addEventListener("keydown", (e) => {
   }
   else if (k === "KeyR") { if (state === "play" || state === "dead" || state === "pause") { reset(); state = "play"; } }
   else if (k === "KeyQ") { if (state === "play" || state === "dead" || state === "pause") toTitle(); }
+  else if (k === "KeyL") { window.location.href = "../"; }
   else if (k === "KeyM") { muted = !muted; }
   else if (k === "KeyF") { toggleFS(); }
 });

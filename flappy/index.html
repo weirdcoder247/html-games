@@ -288,7 +288,7 @@ window.addEventListener("keydown", (e) => {
     else if (state === "pause") state = "play";
   }
   else if (k === "KeyR") { if (state === "play" || state === "dead" || state === "pause") { reset(); state = "play"; } }
-  else if (k === "KeyQ") { if (state === "dead" || state === "pause") toTitle(); }
+  else if (k === "KeyQ") { if (state === "play" || state === "dead" || state === "pause") toTitle(); }
   else if (k === "KeyM") { muted = !muted; }
   else if (k === "KeyF") { toggleFS(); }
 });

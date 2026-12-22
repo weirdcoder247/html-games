@@ -32,9 +32,9 @@ then visit <http://localhost:8765/>.
 
 **Asteroids:** ← → / A D rotate · ↑ / W thrust · Space fire · H or Shift hyperspace · Ctrl / Z fine-aim · P pause (resume/restart/quit) · M mute · F fullscreen · touch: drag left half = joystick, FIRE / HYP / pause buttons.
 
-**Tetris:** ← → move · ↓ soft drop · Space hard drop · ↑ / X rotate CW · Z rotate CCW · C / Shift hold · M music · P pause · R restart · touch: on-screen bar (◀ ▼ ▶ · ↺ ↻ · HOLD · DROP · pause · restart).
+**Tetris:** ← → move · ↓ soft drop · Space hard drop · ↑ / X rotate CW · Z rotate CCW · C / Shift hold · M music · P pause · R restart · F fullscreen · touch: on-screen bar (◀ ▼ ▶ · ↺ ↻ · HOLD · DROP · pause · restart).
 
-**Breakout:** mouse or ← → / A D move · Space / click launch · P pause · R restart · touch: drag to move, lift finger to launch, ❚❚ button to pause.
+**Breakout:** mouse or ← → / A D move · Space / click launch · P pause · R restart · F fullscreen · touch: drag to move, lift finger to launch, ❚❚ button to pause.
 
 ## Notes
 

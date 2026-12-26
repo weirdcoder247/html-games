@@ -260,7 +260,20 @@ function draw() {
     cx.fillStyle = "rgba(4,6,12,0.7)";
     cx.fillRect(0, 0, LW, LH);
     neon("PAUSED", LW / 2, LH * 0.4, 46, "#7df9ff");
-    neon("P resume · R restart · Q title", LW / 2, LH * 0.5, 19, "#aefcff");
+    neon("TAP / P resume · R restart · Q title", LW / 2, LH * 0.5, 17, "#aefcff");
+  }
+  // on-screen pause button (touch + mouse)
+  if (state === "play") {
+    cx.save();
+    cx.shadowColor = "#7df9ff"; cx.shadowBlur = 8;
+    cx.fillStyle = "rgba(125,249,255,0.10)";
+    cx.strokeStyle = "rgba(125,249,255,0.8)"; cx.lineWidth = 2;
+    cx.fillRect(LW - 44, 12, 32, 32);
+    cx.strokeRect(LW - 44, 12, 32, 32);
+    cx.fillStyle = "#7df9ff";
+    cx.fillRect(LW - 36, 18, 6, 20);
+    cx.fillRect(LW - 26, 18, 6, 20);
+    cx.restore();
   }
 }
 
@@ -297,6 +310,16 @@ let lastTap = { t: 0, x: 0, y: 0 };
 cv.addEventListener("pointerdown", (e) => {
   e.preventDefault(); audio();
   const now = performance.now();
+  // pause button / tap-to-resume (touch + mouse)
+  if (state === "play" || state === "pause") {
+    const rect = cv.getBoundingClientRect();
+    const lx = (e.clientX - rect.left) / fit, ly = (e.clientY - rect.top) / fit;
+    if (state === "pause" || (lx >= LW - 48 && ly <= 48)) {
+      lastTap = { t: now, x: e.clientX, y: e.clientY };
+      state = (state === "play") ? "pause" : "play";
+      return;
+    }
+  }
   if (e.pointerType === "mouse" && now - lastTap.t < 300 &&
       Math.abs(e.clientX - lastTap.x) < 8 && Math.abs(e.clientY - lastTap.y) < 8) {
     lastTap.t = 0; toggleFS(); return;

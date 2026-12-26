@@ -31,7 +31,7 @@ then visit <http://localhost:8765/>.
 
 **Pac-Man:** arrows / WASD move · swipe on touch · P pause · R restart · Q title · L list · F fullscreen · M mute.
 
-**Flappy:** Space / ↑ / W / tap flap · P pause · R restart · Q title · M mute · F fullscreen · L back to game list · mouse double-click fullscreen.
+**Flappy:** Space / ↑ / W / tap flap · P pause · R restart · Q title · M mute · F fullscreen · L back to game list · mouse double-click fullscreen · touch: ❚❚ button (top-right) pauses, tap anywhere to resume.
 
 **Asteroids:** ← → / A D rotate · ↑ / W thrust · Space fire · H or Shift hyperspace · Ctrl / Z fine-aim · P pause · Q title · M mute · F fullscreen · L back to game list · touch: drag left half = joystick, FIRE / HYP / pause buttons.
 

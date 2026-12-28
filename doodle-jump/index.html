@@ -114,7 +114,9 @@ function isStandalone() {
   try { return typeof navigator !== "undefined" && !!navigator.standalone; } catch (e) {}
   return false;
 }
-// iOS requires a user-gesture prompt for motion sensors; Android grants silently
+// iOS requires a user-gesture prompt for motion sensors; Android grants silently.
+// Triggered from touchend/click (not pointerdown): some WebKit builds only
+// honor the permission prompt from those event types.
 function tiltRequest() {
   if (tiltOn || tiltAttempts >= 3) return;
   tiltAsked = true; tiltAttempts++;
@@ -640,7 +642,7 @@ function halfDir(e) {
 }
 let lastTap = { t: 0, x: 0, y: 0 };
 cv.addEventListener("pointerdown", (e) => {
-  e.preventDefault(); audio(); tiltRequest();
+  e.preventDefault(); audio();
   const now = performance.now();
   if (state === "play" || state === "pause") {
     const rect = cv.getBoundingClientRect();
@@ -691,8 +693,12 @@ function endTouch(e) {
 cv.addEventListener("pointerup", endTouch);
 cv.addEventListener("pointercancel", endTouch);
 // iOS long-press suppression: canceling touchstart stops the system gesture
-// (callout/selection/preview) without affecting pointer-event input
+// (callout/selection/preview) without affecting pointer-event input.
+// NOTE: this also suppresses synthesized clicks, so the motion-permission
+// request rides on touchend instead.
 cv.addEventListener("touchstart", (e) => { e.preventDefault(); }, { passive: false });
+cv.addEventListener("touchend", () => { audio(); tiltRequest(); });
+cv.addEventListener("click", () => { audio(); tiltRequest(); });
 </script>
 </body>
 </html>

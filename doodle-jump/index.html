@@ -23,6 +23,7 @@ const LW = 420, LH = 640;
 const GRAV = 1500, BOUNCE = -680, SPRING = -1080, JETV = -980, JET_T = 1.6;
 const SHIELD_T = 6;
 const SHOOT_ANG = 55 * Math.PI / 180, BULLET_SPD = 950;
+const FIRE_CD = 0.16;
 const ACC = 2600, VMAX = 400, DEC = 2400;
 const PW = 68, PH = 14, PR = 13;
 const STEP = 1 / 120;
@@ -95,12 +96,17 @@ let cam = 0, score = 0, deadT = 0, newBest = false, t = 0, genY = 600;
 let keys = { l: false, r: false };
 let tiltGamma = 0, tiltOn = false, tiltAsked = false;
 let tiltSeen = false, tiltDenied = false, tiltFB = false, playT = 0, touchDir = 0, touchId = null;
+let fireHeld = false, fireId = null, fireDir = 1, fireCd = 0, keysFire = false, tiltWhy = "";
 function attachTilt() {
   if (tiltOn) return;
   tiltOn = true;
   window.addEventListener("deviceorientation", (e) => {
     if (e.gamma !== null && e.gamma !== undefined) { tiltGamma = e.gamma; tiltSeen = true; }
   });
+}
+function isStandalone() {
+  try { return window.matchMedia("(display-mode: standalone)").matches || !!navigator.standalone; }
+  catch (e) { return !!navigator.standalone; }
 }
 // iOS requires a user-gesture prompt for motion sensors; Android grants silently
 function tiltRequest() {
@@ -110,8 +116,8 @@ function tiltRequest() {
     if (typeof DeviceOrientationEvent !== "undefined" &&
         typeof DeviceOrientationEvent.requestPermission === "function") {
       DeviceOrientationEvent.requestPermission()
-        .then(r => { if (r === "granted") attachTilt(); else { tiltDenied = true; tiltFB = true; } })
-        .catch(() => {});
+        .then(r => { if (r === "granted") attachTilt(); else { tiltDenied = true; tiltFB = true; tiltWhy = "denied"; } })
+        .catch(() => { tiltFB = true; tiltWhy = "blocked"; });
     } else attachTilt();
   } catch (e) {}
 }
@@ -143,6 +149,7 @@ function reset() {
   plats = [{ x: LW / 2 - PW / 2, y: 600, type: "static", vx: 0, broken: false, spring: false }];
   items = []; monsters = []; parts = []; bullets = [];
   cam = 0; score = 0; deadT = 0; newBest = false; playT = 0; touchDir = 0;
+  fireHeld = false; keysFire = false; fireCd = 0;
   genY = 600;
   gen();
 }
@@ -187,14 +194,22 @@ function update(dt) {
   if (state === "dead") { deadT += dt; updateParts(dt); return; }
   if (state !== "play") return;
   playT += dt;
-  if (tiltDenied) tiltFB = true;
-  else if (tiltSeen) tiltFB = false;
-  else if (tiltAsked && playT > 3) tiltFB = true;
+  if (tiltDenied) { tiltFB = true; }
+  else if (tiltSeen) { tiltFB = false; tiltWhy = ""; }
+  else if (tiltAsked && playT > 3) {
+    tiltFB = true;
+    if (!tiltWhy) tiltWhy = isStandalone() ? "webapp - open in Safari" : "no sensor";
+  }
 
   // horizontal input (keyboard > tilt; hold-side steer only as tilt fallback)
   let dir = (keys.r ? 1 : 0) - (keys.l ? 1 : 0);
   if (dir === 0 && tiltOn && !tiltFB && Math.abs(tiltGamma) > 5) dir = tiltGamma > 0 ? 1 : -1;
   if (dir === 0 && tiltFB) dir = touchDir;
+  if (fireCd > 0) fireCd -= dt;
+  if ((fireHeld || keysFire) && fireCd <= 0) {
+    shoot(fireHeld ? fireDir : player.face);
+    fireCd = FIRE_CD;
+  }
   if (dir !== 0) player.face = dir;
   if (dir !== 0) {
     player.vx += dir * ACC * dt;
@@ -491,7 +506,7 @@ function draw() {
   // score
   if (state === "play" || state === "dead") neon(String(score), LW / 2, 74, 52, "#eafcff");
   if (state === "play") {
-    neon(tiltFB ? "hold sides to steer" : (tiltOn ? "tilt on" : "tilt: waiting…"),
+    neon(tiltFB ? ("tilt: " + (tiltWhy || "?") + " — hold sides") : (tiltOn ? "tilt on" : "tilt: tap to allow motion"),
          12, 26, 12, tiltFB ? "#ffb347" : "#2affd5", "left");
   }
 
@@ -538,7 +553,7 @@ function drawTitle() {
   neon("BEST " + best, LW / 2, LH * 0.65, 20, "#2affd5");
   neon("Bounce up · grab springs & jetpacks", LW / 2, LH * 0.73, 14, "#5b7a8c");
   neon("Avoid the pink spikes — or shoot them", LW / 2, LH * 0.77, 14, "#5b7a8c");
-  neon("Tilt to steer · tap sides to shoot", LW / 2, LH * 0.81, 14, "#5b7a8c");
+  neon("Tilt to steer · hold sides to keep shooting", LW / 2, LH * 0.81, 14, "#5b7a8c");
   neon("Arrows move · Space shoot · P pause · M mute · F full · L list", LW / 2, LH - 28, 12, "#5b7a8c");
 }
 
@@ -565,7 +580,7 @@ window.addEventListener("keydown", (e) => {
   else if (k === "ArrowRight" || k === "KeyD") { keys.r = true; e.preventDefault(); }
   else if (k === "Space") {
     e.preventDefault(); audio();
-    if (state === "play") shoot(player.face);
+    if (state === "play") { keysFire = true; shoot(player.face); }
     else if (state === "title" || (state === "dead" && deadT > 0.5)) startPlay();
     else if (state === "pause") state = "play";
   }
@@ -588,6 +603,7 @@ window.addEventListener("keyup", (e) => {
   const k = e.code;
   if (k === "ArrowLeft" || k === "KeyA") keys.l = false;
   else if (k === "ArrowRight" || k === "KeyD") keys.r = false;
+  else if (k === "Space") keysFire = false;
 });
 
 // touch: hold left/right half of the screen to steer
@@ -604,7 +620,8 @@ cv.addEventListener("pointerdown", (e) => {
     const lx = (e.clientX - rect.left) / fit, ly = (e.clientY - rect.top) / fit;
     if (state === "pause" || (lx >= LW - 48 && ly <= 48)) {
       lastTap = { t: now, x: e.clientX, y: e.clientY };
-      state = (state === "play") ? "pause" : "play";
+      if (state === "play") { state = "pause"; fireHeld = false; keysFire = false; }
+      else state = "play";
       return;
     }
   }
@@ -618,14 +635,18 @@ cv.addEventListener("pointerdown", (e) => {
   if (state === "play") {
     const d = halfDir(e);
     if (tiltFB) { touchDir = d; touchId = e.pointerId; }
+    fireDir = d; fireHeld = true; fireId = e.pointerId;
     shoot(d);
   }
 });
 cv.addEventListener("pointermove", (e) => {
-  if (state === "play" && tiltFB && touchId !== null && e.pointerId === touchId) touchDir = halfDir(e);
+  if (state !== "play") return;
+  if (fireHeld && e.pointerId === fireId) fireDir = halfDir(e);
+  if (tiltFB && touchId !== null && e.pointerId === touchId) touchDir = halfDir(e);
 });
 function endTouch(e) {
   if (touchId !== null && e.pointerId === touchId) { touchDir = 0; touchId = null; }
+  if (e.pointerId === fireId) { fireHeld = false; fireId = null; }
 }
 cv.addEventListener("pointerup", endTouch);
 cv.addEventListener("pointercancel", endTouch);

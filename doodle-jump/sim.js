@@ -236,6 +236,25 @@ const driver = `
   check("tilt-fallback-after-3s", tiltFB === true);
   tiltAsked = false; tiltFB = false;
 
+  // 17. hold-to-fire repeats while held, stops on release
+  startPlay(); clearInput();
+  genY = -1000; items = []; monsters = [];
+  fireHeld = true; fireDir = 1; fireId = 1; fireCd = 0;
+  for (let i = 0; i < 60; i++) update(STEP);
+  check("hold-fire-repeats", bullets.length >= 2, "bullets=" + bullets.length);
+  fireHeld = false; fireId = null;
+  const n0 = bullets.length;
+  for (let i = 0; i < 30; i++) update(STEP);
+  check("hold-fire-stops", bullets.length === n0, "before=" + n0 + " after=" + bullets.length);
+
+  // 18. Space held auto-fires
+  startPlay(); clearInput();
+  genY = -1000; items = []; monsters = [];
+  keysFire = true; fireCd = 0;
+  for (let i = 0; i < 30; i++) update(STEP);
+  check("space-autofire", bullets.length >= 1, "bullets=" + bullets.length);
+  keysFire = false;
+
   console.log(fails === 0 ? "ALL PASS" : fails + " FAILURES");
   if (fails > 0) { (typeof process !== "undefined" ? process : { exit: () => {} }).exit(1); }
 })();

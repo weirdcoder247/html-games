@@ -6,6 +6,7 @@ Single-file, dependency-free HTML5 canvas games. No build step, no network, no a
 
 - **Pac-Man — Neon** (`pacman/`) — maze chase: 4 ghosts with distinct AI (chaser / ambusher / flanker / shy), power pellets with frightened flash, ghost-chain scoring, lives + levels, tunnel wrap, WebAudio SFX. Keyboard (arrows/WASD) + touch swipe; PWA-ready.
 - **Flappy — Neon** (`flappy/`) — endless flappy-bird clone: tap/space to flap, procedural neon pipes, shrinking gap + speed ramp, WebAudio SFX, localStorage best score. Keyboard + touch (tap anywhere; PWA-ready).
+- **Doodle Jump — Neon** (`doodle-jump/`) — endless vertical climber: auto-bounce, procedural platforms (static/moving/fragile), springs, jetpack + shield pickups, drifting spike monsters, screen wrap, WebAudio SFX, localStorage best score. Keyboard + touch (hold left/right half to steer; PWA-ready). Headless-verified (`sim.js`).
 - **Neon Asteroids** (`asteroids/`) — vector arcade shooter: inertia physics with friction, screen wrap, hyperspace, UFO saucers, escalating waves, WebAudio SFX. Keyboard + touch (virtual joystick: drag the left half to aim and thrust; PWA-ready for iOS Home Screen app mode).
 - **Tetris — Neon** (`tetris/`) — guideline Tetris: SRS wall kicks, 7-bag randomizer, hold, ghost piece, DAS/ARR, lock delay, procedural synthwave soundtrack. Keyboard + touch (on-screen control bar; PWA-ready, portrait app mode).
 - **Breakout** (`breakout/`) — brick breaker with multi-hit bricks, particle bursts, level ramp, WebAudio SFX. Keyboard/mouse + touch (drag to move, lift to launch; PWA-ready).
@@ -32,6 +33,8 @@ then visit <http://localhost:8765/>.
 **Pac-Man:** arrows / WASD move · swipe on touch · P pause · R restart · Q title · L list · F fullscreen · M mute.
 
 **Flappy:** Space / ↑ / W / tap flap · P pause · R restart · Q title · M mute · F fullscreen · L back to game list · mouse double-click fullscreen · touch: ❚❚ button (top-right) pauses, tap anywhere to resume.
+
+**Doodle Jump:** ← → / A D move (auto-bounce) · Space / ↑ / W / tap start · P pause · R restart · Q title · M mute · F fullscreen · L back to game list · mouse double-click fullscreen · touch: hold left/right half of screen to steer, ❚❚ button (top-right) pauses, tap anywhere to resume from pause.
 
 **Asteroids:** ← → / A D rotate · ↑ / W thrust · Space fire · H or Shift hyperspace · Ctrl / Z fine-aim · P pause · Q title · M mute · F fullscreen · L back to game list · touch: drag left half = joystick, FIRE / HYP / pause buttons.
 

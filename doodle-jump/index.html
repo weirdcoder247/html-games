@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>DOODLE JUMP — NEON</title>
+<style>
+  html, body { margin:0; height:100%; background:#04060c; overflow:hidden;
+    -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  body { display:flex; align-items:center; justify-content:center; }
+  canvas { display:block; touch-action:manipulation; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+// ---------- logical coords ----------
+const LW = 420, LH = 640;
+const GRAV = 1500, BOUNCE = -680, SPRING = -1080, JETV = -980, JET_T = 1.6;
+const ACC = 2600, VMAX = 400, DEC = 2400;
+const PW = 68, PH = 14, PR = 13;
+const STEP = 1 / 120;
+const MAX_SCALE = 2;
+
+const cv = document.getElementById("c"), cx = cv.getContext("2d");
+let fit = 1;
+function isFS() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  fit = Math.min(window.innerWidth / LW, window.innerHeight / LH);
+  if (!isFS()) fit = Math.min(fit, MAX_SCALE);
+  cv.style.width = (LW * fit) + "px";
+  cv.style.height = (LH * fit) + "px";
+  cv.width = Math.round(LW * fit * dpr);
+  cv.height = Math.round(LH * fit * dpr);
+  cx.setTransform(fit * dpr, 0, 0, fit * dpr, 0, 0);
+}
+function toggleFS() {
+  if (isFS()) { (document.exitFullscreen || document.webkitExitFullscreen || function(){}).call(document); }
+  else { (cv.requestFullscreen || cv.webkitRequestFullscreen || function(){}).call(cv); }
+}
+document.addEventListener("fullscreenchange", resize);
+document.addEventListener("webkitfullscreenchange", resize);
+window.addEventListener("resize", resize);
+resize();
+
+// ---------- audio (WebAudio beeps, no assets) ----------
+let AC = null, muted = false;
+function audio() {
+  if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; } }
+  if (AC && AC.state === "suspended") AC.resume();
+  return AC;
+}
+function beep(freq, dur, type, vol, slide) {
+  if (muted) return;
+  const ac = audio(); if (!ac) return;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type || "square"; o.frequency.value = freq;
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, freq + slide), ac.currentTime + dur);
+  g.gain.value = vol || 0.08;
+  g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
+  o.connect(g); g.connect(ac.destination);
+  o.start(); o.stop(ac.currentTime + dur);
+}
+function noiseHit(vol, dur) {
+  if (muted) return;
+  const ac = audio(); if (!ac) return;
+  const len = Math.floor(ac.sampleRate * (dur || 0.25));
+  const buf = ac.createBuffer(1, len, ac.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const s = ac.createBufferSource(), g = ac.createGain();
+  s.buffer = buf; g.gain.value = vol || 0.22;
+  s.connect(g); g.connect(ac.destination); s.start();
+}
+const sBounce = () => beep(300, 0.08, "square", 0.05, 160);
+const sSpring = () => beep(420, 0.22, "square", 0.07, 700);
+const sJet    = () => { noiseHit(0.14, 0.4); beep(180, 0.4, "sawtooth", 0.05, 240); };
+const sPick   = () => { beep(880, 0.08, "square", 0.06); setTimeout(() => beep(1320, 0.1, "square", 0.06), 70); };
+const sPop    = () => beep(700, 0.12, "square", 0.07, -420);
+const sBreak  = () => noiseHit(0.16, 0.18);
+const sDie    = () => { noiseHit(); beep(120, 0.3, "sawtooth", 0.1, -80); };
+
+// ---------- state ----------
+let state = "title"; // title | play | dead | pause
+let player = null, plats = [], items = [], monsters = [], parts = [];
+let cam = 0, score = 0, deadT = 0, newBest = false, t = 0, genY = 600;
+let keys = { l: false, r: false }, touchDir = 0, touchId = null;
+
+function loadBest() { try { return parseInt(localStorage.getItem("doodle-best") || "0", 10) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem("doodle-best", String(v)); } catch (e) {} }
+let best = loadBest();
+
+let stars = [];
+for (let i = 0; i < 70; i++) stars.push({ x: Math.random() * LW, y: Math.random() * LH, r: Math.random() * 1.6 + 0.4, p: Math.random() * 6.28 });
+
+// on-screen error display: a black screen should never hide a crash
+window.addEventListener("error", (e) => {
+  try {
+    cx.setTransform(1, 0, 0, 1, 0, 0);
+    cx.fillStyle = "#04060c"; cx.fillRect(0, 0, cv.width, cv.height);
+    cx.setTransform(fit * (window.devicePixelRatio || 1), 0, 0, fit * (window.devicePixelRatio || 1), 0, 0);
+    neon("CRASH", LW / 2, LH / 2 - 20, 34, "#ff2d78");
+    neon(String(e.message).slice(0, 60), LW / 2, LH / 2 + 20, 14, "#eafcff");
+  } catch (e2) {}
+});
+
+function alt() { return Math.max(0, -cam); }
+function diff() { return Math.min(1, alt() / 6000); }
+function spacing() { return 76 + 52 * diff() + Math.random() * 20; }
+
+function reset() {
+  player = { x: LW / 2, y: 560, vx: 0, vy: BOUNCE, jet: 0, shield: false, inv: 0, face: 1 };
+  plats = [{ x: LW / 2 - PW / 2, y: 600, type: "static", vx: 0, broken: false, spring: false }];
+  items = []; monsters = []; parts = [];
+  cam = 0; score = 0; deadT = 0; newBest = false;
+  genY = 600;
+  gen();
+}
+function gen() {
+  while (genY > cam - 240) {
+    genY -= spacing();
+    const d = diff();
+    const x = Math.random() * (LW - PW);
+    let type = "static";
+    const r = Math.random();
+    if (r < 0.30 * d) type = "move";
+    else if (r < 0.30 * d + 0.16 * d) type = "frag";
+    const p = { x, y: genY, type, vx: type === "move" ? (70 + 90 * d) * (Math.random() < 0.5 ? -1 : 1) : 0, broken: false, spring: false };
+    if (type === "static" && Math.random() < 0.09) p.spring = true;
+    plats.push(p);
+    const ir = Math.random();
+    if (ir < 0.05) items.push({ x: x + PW / 2, y: genY - 46, kind: "jet", ph: Math.random() * 6.28 });
+    else if (ir < 0.09) items.push({ x: x + PW / 2, y: genY - 46, kind: "shield", ph: Math.random() * 6.28 });
+    if (type !== "frag" && Math.random() < 0.12 * d) {
+      monsters.push({ x: Math.random() * LW, y: genY - 90, vx: (40 + 60 * d) * (Math.random() < 0.5 ? -1 : 1), ph: Math.random() * 6.28, r: 15 });
+    }
+  }
+}
+function burst(x, y, color, n) {
+  for (let i = 0; i < (n || 10); i++) {
+    const a = Math.random() * 6.28, s = 60 + Math.random() * 160;
+    parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 40, life: 0.5 + Math.random() * 0.3, color });
+  }
+}
+
+// ---------- update ----------
+function update(dt) {
+  t += dt;
+  if (state === "dead") { deadT += dt; updateParts(dt); return; }
+  if (state !== "play") return;
+
+  // horizontal input (keyboard wins over touch when both present)
+  let dir = (keys.r ? 1 : 0) - (keys.l ? 1 : 0);
+  if (dir === 0) dir = touchDir;
+  if (dir !== 0) player.face = dir;
+  if (dir !== 0) {
+    player.vx += dir * ACC * dt;
+  } else {
+    const s = Math.sign(player.vx);
+    player.vx -= s * DEC * dt;
+    if (Math.sign(player.vx) !== s) player.vx = 0;
+  }
+  player.vx = Math.max(-VMAX, Math.min(VMAX, player.vx));
+  player.x += player.vx * dt;
+  // screen wrap
+  if (player.x < -PR) player.x += LW + 2 * PR;
+  else if (player.x > LW + PR) player.x -= LW + 2 * PR;
+
+  // vertical
+  if (player.jet > 0) {
+    player.jet -= dt; player.vy = JETV;
+    parts.push({ x: player.x + (Math.random() * 8 - 4), y: player.y + PR, vx: Math.random() * 40 - 20, vy: 120 + Math.random() * 80, life: 0.3, color: "#ffb347" });
+  } else {
+    player.vy += GRAV * dt;
+    if (player.vy > 900) player.vy = 900;
+  }
+  if (player.inv > 0) player.inv -= dt;
+  const prevY = player.y;
+  player.y += player.vy * dt;
+
+  // camera scroll (only upward)
+  const line = cam + LH * 0.42;
+  if (player.y < line) cam = player.y - LH * 0.42;
+  score = Math.max(score, Math.floor(alt() / 30));
+
+  // moving platforms
+  for (const p of plats) {
+    if (p.type === "move" && !p.broken) {
+      p.x += p.vx * dt;
+      if (p.x < 0) { p.x = 0; p.vx = Math.abs(p.vx); }
+      else if (p.x + PW > LW) { p.x = LW - PW; p.vx = -Math.abs(p.vx); }
+    }
+  }
+
+  // landing (only while falling)
+  if (player.vy > 0) {
+    for (const p of plats) {
+      if (p.broken) continue;
+      if (prevY <= p.y + 6 && player.y >= p.y &&
+          player.x + PR * 0.7 > p.x && player.x - PR * 0.7 < p.x + PW) {
+        if (p.type === "frag") {
+          p.broken = true;
+          burst(p.x + PW / 2, p.y, "#ffb347", 12);
+          sBreak();
+          continue; // fall through, no bounce
+        }
+        player.y = p.y;
+        if (p.spring) { player.vy = SPRING; sSpring(); }
+        else { player.vy = BOUNCE; sBounce(); }
+        break;
+      }
+    }
+  }
+  plats = plats.filter(p => !p.broken && p.y < cam + LH + 80);
+
+  // items
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    it.ph += dt * 3;
+    const dx = it.x - player.x, dy = it.y - player.y;
+    if (dx * dx + dy * dy < (PR + 13) * (PR + 13)) {
+      if (it.kind === "jet") { player.jet = JET_T; player.vy = JETV; sJet(); }
+      else { player.shield = true; sPick(); }
+      burst(it.x, it.y, it.kind === "jet" ? "#ffb347" : "#2affd5", 8);
+      items.splice(i, 1);
+    } else if (it.y > cam + LH + 80) items.splice(i, 1);
+  }
+
+  // monsters
+  for (let i = monsters.length - 1; i >= 0; i--) {
+    const m = monsters[i];
+    m.x += m.vx * dt; m.ph += dt * 4;
+    if (m.x < m.r) { m.x = m.r; m.vx = Math.abs(m.vx); }
+    else if (m.x > LW - m.r) { m.x = LW - m.r; m.vx = -Math.abs(m.vx); }
+    const my = m.y + Math.sin(m.ph) * 6;
+    const dx = m.x - player.x, dy = my - player.y;
+    if (dx * dx + dy * dy < (PR + m.r - 4) * (PR + m.r - 4)) {
+      if (player.jet > 0 || player.shield) {
+        if (player.shield) player.shield = false;
+        player.inv = 1;
+        burst(m.x, my, "#ff2d78", 14);
+        sPop();
+        monsters.splice(i, 1);
+        continue;
+      }
+      if (player.inv <= 0) { die(); return; }
+    }
+    if (m.y > cam + LH + 80) monsters.splice(i, 1);
+  }
+
+  updateParts(dt);
+
+  // fall death
+  if (player.y > cam + LH + 60) { die(); return; }
+
+  gen();
+}
+function updateParts(dt) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 500 * dt;
+    if (p.life <= 0) parts.splice(i, 1);
+  }
+}
+function die() {
+  state = "dead"; deadT = 0; sDie();
+  if (score > best) { best = score; newBest = true; saveBest(score); }
+}
+function startPlay() { reset(); state = "play"; }
+
+// ---------- draw ----------
+function neon(text, x, y, size, color, align) {
+  cx.save();
+  cx.font = "bold " + size + "px 'Courier New', monospace";
+  cx.textAlign = align || "center";
+  cx.shadowColor = color; cx.shadowBlur = 18;
+  cx.fillStyle = color;
+  cx.fillText(text, x, y);
+  cx.restore();
+}
+function platColor(type) {
+  if (type === "move") return "#7df9ff";
+  if (type === "frag") return "#ffb347";
+  return "#39ff88";
+}
+function draw() {
+  // bg
+  cx.fillStyle = "#04060c";
+  cx.fillRect(0, 0, LW, LH);
+  // stars (parallax with climb)
+  for (const s of stars) {
+    const a = 0.35 + 0.3 * Math.sin(t * 2 + s.p);
+    const sy = ((s.y - cam * 0.25) % LH + LH) % LH;
+    cx.fillStyle = "rgba(125,249,255," + a.toFixed(2) + ")";
+    cx.fillRect(s.x, sy, s.r, s.r);
+  }
+  if (state === "title") { drawTitle(); return; }
+
+  // platforms
+  for (const p of plats) {
+    const sy = p.y - cam;
+    if (sy < -30 || sy > LH + 30) continue;
+    const col = platColor(p.type);
+    cx.save();
+    cx.shadowColor = col; cx.shadowBlur = 12;
+    cx.fillStyle = "rgba(4,6,12,0.9)";
+    cx.strokeStyle = col; cx.lineWidth = 2.5;
+    cx.beginPath();
+    cx.roundRect(p.x, sy, PW, PH, 6);
+    cx.fill(); cx.stroke();
+    if (p.spring) {
+      cx.strokeStyle = "#eafcff"; cx.lineWidth = 2;
+      cx.beginPath();
+      const sx = p.x + PW / 2;
+      cx.moveTo(sx - 6, sy); cx.lineTo(sx + 6, sy - 5); cx.lineTo(sx - 6, sy - 10); cx.lineTo(sx + 6, sy - 15);
+      cx.stroke();
+      cx.fillStyle = "#eafcff";
+      cx.fillRect(sx - 8, sy - 20, 16, 5);
+    }
+    cx.restore();
+  }
+  // items
+  for (const it of items) {
+    const sy = it.y - cam + Math.sin(it.ph) * 4;
+    if (sy < -30 || sy > LH + 30) continue;
+    cx.save();
+    if (it.kind === "jet") {
+      cx.shadowColor = "#ffb347"; cx.shadowBlur = 14;
+      cx.fillStyle = "#ffb347";
+      cx.beginPath(); cx.ellipse(it.x, sy, 8, 12, 0, 0, 6.283); cx.fill();
+      cx.fillStyle = "#ff2d78";
+      cx.beginPath(); cx.moveTo(it.x - 5, sy + 10); cx.lineTo(it.x, sy + 18); cx.lineTo(it.x + 5, sy + 10); cx.closePath(); cx.fill();
+    } else {
+      cx.shadowColor = "#2affd5"; cx.shadowBlur = 14;
+      cx.strokeStyle = "#2affd5"; cx.lineWidth = 3;
+      cx.beginPath(); cx.arc(it.x, sy, 10, 0, 6.283); cx.stroke();
+      cx.fillStyle = "#2affd5";
+      cx.beginPath(); cx.arc(it.x, sy, 3.5, 0, 6.283); cx.fill();
+    }
+    cx.restore();
+  }
+  // monsters
+  for (const m of monsters) {
+    const sy = m.y - cam + Math.sin(m.ph) * 6;
+    if (sy < -40 || sy > LH + 40) continue;
+    cx.save();
+    cx.shadowColor = "#ff2d78"; cx.shadowBlur = 14;
+    cx.fillStyle = "#ff2d78";
+    cx.beginPath(); cx.arc(m.x, sy, m.r, 0, 6.283); cx.fill();
+    // spikes
+    cx.strokeStyle = "#ff2d78"; cx.lineWidth = 2.5;
+    for (let i = 0; i < 8; i++) {
+      const a = i * 0.785 + m.ph * 0.3;
+      cx.beginPath();
+      cx.moveTo(m.x + Math.cos(a) * m.r, sy + Math.sin(a) * m.r);
+      cx.lineTo(m.x + Math.cos(a) * (m.r + 6), sy + Math.sin(a) * (m.r + 6));
+      cx.stroke();
+    }
+    cx.shadowBlur = 0;
+    cx.fillStyle = "#04060c";
+    cx.beginPath(); cx.arc(m.x - 5, sy - 3, 3.4, 0, 6.283); cx.fill();
+    cx.beginPath(); cx.arc(m.x + 5, sy - 3, 3.4, 0, 6.283); cx.fill();
+    cx.restore();
+  }
+  // particles
+  for (const p of parts) {
+    cx.globalAlpha = Math.max(0, p.life * 2);
+    cx.fillStyle = p.color;
+    cx.fillRect(p.x - 2, p.y - cam - 2, 4, 4);
+  }
+  cx.globalAlpha = 1;
+  // player
+  if (player) {
+    const sy = player.y - cam;
+    cx.save();
+    cx.translate(player.x, sy);
+    if (player.inv > 0 && Math.floor(t * 12) % 2 === 0) cx.globalAlpha = 0.4;
+    cx.shadowColor = "#7df9ff"; cx.shadowBlur = 16;
+    cx.fillStyle = "#7df9ff";
+    cx.beginPath(); cx.ellipse(0, 0, PR + 2, PR, 0, 0, 6.283); cx.fill();
+    // eyes
+    cx.shadowBlur = 0;
+    cx.fillStyle = "#04060c";
+    cx.beginPath(); cx.arc(player.face * 4 - 3, -4, 3, 0, 6.283); cx.fill();
+    cx.beginPath(); cx.arc(player.face * 4 + 4, -4, 3, 0, 6.283); cx.fill();
+    // jetpack flame
+    if (player.jet > 0) {
+      cx.fillStyle = "#ffb347";
+      cx.beginPath();
+      cx.moveTo(-6, PR); cx.lineTo(0, PR + 12 + Math.random() * 6); cx.lineTo(6, PR);
+      cx.closePath(); cx.fill();
+    }
+    // shield ring
+    if (player.shield) {
+      cx.strokeStyle = "#2affd5"; cx.lineWidth = 2;
+      cx.shadowColor = "#2affd5"; cx.shadowBlur = 10;
+      cx.beginPath(); cx.arc(0, 0, PR + 7, 0, 6.283); cx.stroke();
+    }
+    cx.restore();
+  }
+  // score
+  if (state === "play" || state === "dead") neon(String(score), LW / 2, 74, 52, "#eafcff");
+
+  if (state === "dead") {
+    cx.fillStyle = "rgba(4,6,12,0.55)";
+    cx.fillRect(0, 0, LW, LH);
+    neon("GAME OVER", LW / 2, LH * 0.36, 44, "#ff2d78");
+    neon("SCORE " + score, LW / 2, LH * 0.47, 26, "#eafcff");
+    if (newBest) neon("NEW BEST!", LW / 2, LH * 0.53, 22, "#2affd5");
+    else neon("BEST " + best, LW / 2, LH * 0.53, 20, "#5b7a8c");
+    if (deadT > 0.5) {
+      const pulse = 0.6 + 0.4 * Math.sin(t * 4);
+      cx.globalAlpha = pulse;
+      neon("TAP to retry · Q for title", LW / 2, LH * 0.64, 19, "#aefcff");
+      cx.globalAlpha = 1;
+    }
+  } else if (state === "pause") {
+    cx.fillStyle = "rgba(4,6,12,0.7)";
+    cx.fillRect(0, 0, LW, LH);
+    neon("PAUSED", LW / 2, LH * 0.4, 46, "#7df9ff");
+    neon("TAP / P resume · R restart · Q title", LW / 2, LH * 0.5, 17, "#aefcff");
+  }
+  // on-screen pause button (touch + mouse)
+  if (state === "play") {
+    cx.save();
+    cx.shadowColor = "#7df9ff"; cx.shadowBlur = 8;
+    cx.fillStyle = "rgba(125,249,255,0.10)";
+    cx.strokeStyle = "rgba(125,249,255,0.8)"; cx.lineWidth = 2;
+    cx.fillRect(LW - 44, 12, 32, 32);
+    cx.strokeRect(LW - 44, 12, 32, 32);
+    cx.fillStyle = "#7df9ff";
+    cx.fillRect(LW - 36, 18, 6, 20);
+    cx.fillRect(LW - 26, 18, 6, 20);
+    cx.restore();
+  }
+}
+function drawTitle() {
+  neon("DOODLE JUMP", LW / 2, LH * 0.3, 44, "#7df9ff");
+  neon("NEON", LW / 2, LH * 0.3 + 40, 24, "#ff2d78");
+  const pulse = 0.6 + 0.4 * Math.sin(t * 4);
+  cx.globalAlpha = pulse;
+  neon("TAP or SPACE to play", LW / 2, LH * 0.55, 20, "#aefcff");
+  cx.globalAlpha = 1;
+  neon("BEST " + best, LW / 2, LH * 0.65, 20, "#2affd5");
+  neon("Bounce up · grab springs & jetpacks", LW / 2, LH * 0.73, 14, "#5b7a8c");
+  neon("Avoid the pink spikes!", LW / 2, LH * 0.77, 14, "#5b7a8c");
+  neon("← → move · P pause · M mute · F fullscreen · L list", LW / 2, LH - 28, 13, "#5b7a8c");
+}
+
+// ---------- loop (fixed timestep) ----------
+let last = performance.now() / 1000, acc = 0;
+function frame(nowMs) {
+  const now = nowMs / 1000;
+  let dt = now - last; last = now;
+  if (dt > 0.25) dt = 0.25;
+  acc += dt;
+  while (acc >= STEP) { update(STEP); acc -= STEP; }
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- input ----------
+function toTitle() { state = "title"; player = null; }
+window.addEventListener("keydown", (e) => {
+  if (e.repeat) return;
+  const k = e.code;
+  if (k === "ArrowLeft" || k === "KeyA") { keys.l = true; e.preventDefault(); }
+  else if (k === "ArrowRight" || k === "KeyD") { keys.r = true; e.preventDefault(); }
+  else if (k === "Space" || k === "Enter" || k === "ArrowUp" || k === "KeyW") {
+    e.preventDefault(); audio();
+    if (state === "title" || (state === "dead" && deadT > 0.5)) startPlay();
+    else if (state === "pause") state = "play";
+  }
+  else if (k === "KeyP") {
+    if (state === "play") state = "pause";
+    else if (state === "pause") state = "play";
+  }
+  else if (k === "KeyR") { if (state === "play" || state === "dead" || state === "pause") startPlay(); }
+  else if (k === "KeyQ") { if (state === "play" || state === "dead" || state === "pause") toTitle(); }
+  else if (k === "KeyL") { window.location.href = "../"; }
+  else if (k === "KeyM") { muted = !muted; }
+  else if (k === "KeyF") { toggleFS(); }
+});
+window.addEventListener("keyup", (e) => {
+  const k = e.code;
+  if (k === "ArrowLeft" || k === "KeyA") keys.l = false;
+  else if (k === "ArrowRight" || k === "KeyD") keys.r = false;
+});
+
+// touch: hold left/right half of the screen to steer
+function halfDir(e) {
+  const rect = cv.getBoundingClientRect();
+  return (e.clientX - rect.left) < rect.width / 2 ? -1 : 1;
+}
+let lastTap = { t: 0, x: 0, y: 0 };
+cv.addEventListener("pointerdown", (e) => {
+  e.preventDefault(); audio();
+  const now = performance.now();
+  if (state === "play" || state === "pause") {
+    const rect = cv.getBoundingClientRect();
+    const lx = (e.clientX - rect.left) / fit, ly = (e.clientY - rect.top) / fit;
+    if (state === "pause" || (lx >= LW - 48 && ly <= 48)) {
+      lastTap = { t: now, x: e.clientX, y: e.clientY };
+      state = (state === "play") ? "pause" : "play";
+      return;
+    }
+  }
+  if (e.pointerType === "mouse" && now - lastTap.t < 300 &&
+      Math.abs(e.clientX - lastTap.x) < 8 && Math.abs(e.clientY - lastTap.y) < 8) {
+    lastTap.t = 0; toggleFS(); return;
+  }
+  lastTap = { t: now, x: e.clientX, y: e.clientY };
+  if (state === "title" || (state === "dead" && deadT > 0.5)) { startPlay(); return; }
+  if (state === "pause") { state = "play"; return; }
+  if (state === "play") { touchDir = halfDir(e); touchId = e.pointerId; }
+});
+cv.addEventListener("pointermove", (e) => {
+  if (state === "play" && touchId !== null && e.pointerId === touchId) touchDir = halfDir(e);
+});
+function endTouch(e) {
+  if (touchId !== null && e.pointerId === touchId) { touchDir = 0; touchId = null; }
+}
+cv.addEventListener("pointerup", endTouch);
+cv.addEventListener("pointercancel", endTouch);
+</script>
+</body>
+</html>

@@ -127,19 +127,22 @@ const driver = `
   }
   check("spring-bounce", bounced === SPRING, "vy=" + bounced);
 
-  // 5. fragile platform breaks and does not bounce
+  // 5. fragile platform: one bounce, then crumbles away
   startPlay(); clearInput();
   genY = -1000; items = []; monsters = [];
   player.x = 210; player.y = 300; player.vx = 0; player.vy = 200; player.jet = 0;
   const fragPlat = { x: 176, y: 400, type: "frag", vx: 0, broken: false, spring: false };
   plats = [fragPlat];
-  let fell = false;
+  let fragBounce = 0;
   for (let i = 0; i < 300; i++) {
+    const wasFalling = player.vy > 0;
     update(STEP);
-    if (player.y > 420) { fell = true; break; }
+    if (wasFalling && player.vy < 0) { fragBounce = player.vy; break; }
   }
+  check("frag-bounce-once", fragBounce === BOUNCE, "vy=" + fragBounce);
   check("frag-break", fragPlat.broken === true);
-  check("frag-no-bounce", fell && player.vy > 0, "vy=" + player.vy);
+  for (let i = 0; i < 120; i++) update(STEP); // fade window
+  check("frag-crumbles-away", plats.indexOf(fragPlat) === -1);
 
   // 6. falling off the bottom kills
   startPlay(); clearInput();
@@ -194,6 +197,17 @@ const driver = `
   score = 999;
   startPlay(); clearInput();
   check("restart-reset", score === 0 && state === "play");
+
+  // 13. tilt steering (deviceorientation gamma)
+  startPlay(); clearInput();
+  genY = -1000; items = []; monsters = [];
+  tiltOn = true; tiltGamma = 20;
+  update(STEP); update(STEP);
+  check("tilt-right", player.vx > 0, "vx=" + player.vx);
+  tiltGamma = -20;
+  update(STEP); update(STEP); update(STEP);
+  check("tilt-left", player.vx < 0, "vx=" + player.vx);
+  tiltGamma = 0; tiltOn = false;
 
   console.log(fails === 0 ? "ALL PASS" : fails + " FAILURES");
   if (fails > 0) { (typeof process !== "undefined" ? process : { exit: () => {} }).exit(1); }

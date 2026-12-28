@@ -10,7 +10,8 @@
   html, body { margin:0; height:100%; background:#04060c; overflow:hidden;
     -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
   body { display:flex; align-items:center; justify-content:center; }
-  canvas { display:block; touch-action:manipulation; }
+  canvas { display:block; touch-action:manipulation; -webkit-user-select:none;
+    user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; }
 </style>
 </head>
 <body>
@@ -89,6 +90,27 @@ let state = "title"; // title | play | dead | pause
 let player = null, plats = [], items = [], monsters = [], parts = [];
 let cam = 0, score = 0, deadT = 0, newBest = false, t = 0, genY = 600;
 let keys = { l: false, r: false }, touchDir = 0, touchId = null;
+let tiltGamma = 0, tiltOn = false, tiltAsked = false;
+function attachTilt() {
+  if (tiltOn) return;
+  tiltOn = true;
+  window.addEventListener("deviceorientation", (e) => {
+    if (e.gamma !== null && e.gamma !== undefined) tiltGamma = e.gamma;
+  });
+}
+// iOS requires a user-gesture prompt for motion sensors; Android grants silently
+function tiltRequest() {
+  if (tiltAsked) return;
+  tiltAsked = true;
+  try {
+    if (typeof DeviceOrientationEvent !== "undefined" &&
+        typeof DeviceOrientationEvent.requestPermission === "function") {
+      DeviceOrientationEvent.requestPermission()
+        .then(r => { if (r === "granted") attachTilt(); })
+        .catch(() => {});
+    } else attachTilt();
+  } catch (e) {}
+}
 
 function loadBest() { try { return parseInt(localStorage.getItem("doodle-best") || "0", 10) || 0; } catch (e) { return 0; } }
 function saveBest(v) { try { localStorage.setItem("doodle-best", String(v)); } catch (e) {} }
@@ -153,8 +175,9 @@ function update(dt) {
   if (state === "dead") { deadT += dt; updateParts(dt); return; }
   if (state !== "play") return;
 
-  // horizontal input (keyboard wins over touch when both present)
+  // horizontal input (keyboard > tilt > touch hold)
   let dir = (keys.r ? 1 : 0) - (keys.l ? 1 : 0);
+  if (dir === 0 && tiltOn && Math.abs(tiltGamma) > 5) dir = tiltGamma > 0 ? 1 : -1;
   if (dir === 0) dir = touchDir;
   if (dir !== 0) player.face = dir;
   if (dir !== 0) {
@@ -187,8 +210,9 @@ function update(dt) {
   if (player.y < line) cam = player.y - LH * 0.42;
   score = Math.max(score, Math.floor(alt() / 30));
 
-  // moving platforms
+  // moving platforms + crumble fade
   for (const p of plats) {
+    if (p.broken && p.fade > 0) p.fade -= dt;
     if (p.type === "move" && !p.broken) {
       p.x += p.vx * dt;
       if (p.x < 0) { p.x = 0; p.vx = Math.abs(p.vx); }
@@ -203,10 +227,11 @@ function update(dt) {
       if (prevY <= p.y + 6 && player.y >= p.y &&
           player.x + PR * 0.7 > p.x && player.x - PR * 0.7 < p.x + PW) {
         if (p.type === "frag") {
-          p.broken = true;
+          p.broken = true; p.fade = 0.45;
           burst(p.x + PW / 2, p.y, "#ffb347", 12);
           sBreak();
-          continue; // fall through, no bounce
+          player.y = p.y; player.vy = BOUNCE; sBounce();
+          continue; // one bounce, then it crumbles
         }
         player.y = p.y;
         if (p.spring) { player.vy = SPRING; sSpring(); }
@@ -215,7 +240,7 @@ function update(dt) {
       }
     }
   }
-  plats = plats.filter(p => !p.broken && p.y < cam + LH + 80);
+  plats = plats.filter(p => (!p.broken || p.fade > 0) && p.y < cam + LH + 80);
 
   // items
   for (let i = items.length - 1; i >= 0; i--) {
@@ -306,6 +331,7 @@ function draw() {
     if (sy < -30 || sy > LH + 30) continue;
     const col = platColor(p.type);
     cx.save();
+    if (p.broken) cx.globalAlpha = Math.max(0, p.fade / 0.45);
     cx.shadowColor = col; cx.shadowBlur = 12;
     cx.fillStyle = "rgba(4,6,12,0.9)";
     cx.strokeStyle = col; cx.lineWidth = 2.5;
@@ -448,6 +474,7 @@ function drawTitle() {
   neon("BEST " + best, LW / 2, LH * 0.65, 20, "#2affd5");
   neon("Bounce up · grab springs & jetpacks", LW / 2, LH * 0.73, 14, "#5b7a8c");
   neon("Avoid the pink spikes!", LW / 2, LH * 0.77, 14, "#5b7a8c");
+  neon("Tilt to steer · or hold screen sides", LW / 2, LH * 0.81, 14, "#5b7a8c");
   neon("← → move · P pause · M mute · F fullscreen · L list", LW / 2, LH - 28, 13, "#5b7a8c");
 }
 
@@ -468,6 +495,7 @@ requestAnimationFrame(frame);
 function toTitle() { state = "title"; player = null; }
 window.addEventListener("keydown", (e) => {
   if (e.repeat) return;
+  tiltRequest();
   const k = e.code;
   if (k === "ArrowLeft" || k === "KeyA") { keys.l = true; e.preventDefault(); }
   else if (k === "ArrowRight" || k === "KeyD") { keys.r = true; e.preventDefault(); }
@@ -499,7 +527,7 @@ function halfDir(e) {
 }
 let lastTap = { t: 0, x: 0, y: 0 };
 cv.addEventListener("pointerdown", (e) => {
-  e.preventDefault(); audio();
+  e.preventDefault(); audio(); tiltRequest();
   const now = performance.now();
   if (state === "play" || state === "pause") {
     const rect = cv.getBoundingClientRect();
@@ -527,6 +555,9 @@ function endTouch(e) {
 }
 cv.addEventListener("pointerup", endTouch);
 cv.addEventListener("pointercancel", endTouch);
+// iOS long-press suppression: canceling touchstart stops the system gesture
+// (callout/selection/preview) without affecting pointer-event input
+cv.addEventListener("touchstart", (e) => { e.preventDefault(); }, { passive: false });
 </script>
 </body>
 </html>

@@ -22,6 +22,7 @@
 const LW = 420, LH = 640;
 const GRAV = 1500, BOUNCE = -680, SPRING = -1080, JETV = -980, JET_T = 1.6;
 const SHIELD_T = 6;
+const SHOOT_ANG = 55 * Math.PI / 180, BULLET_SPD = 950;
 const ACC = 2600, VMAX = 400, DEC = 2400;
 const PW = 68, PH = 14, PR = 13;
 const STEP = 1 / 120;
@@ -93,11 +94,12 @@ let player = null, plats = [], items = [], monsters = [], parts = [], bullets = 
 let cam = 0, score = 0, deadT = 0, newBest = false, t = 0, genY = 600;
 let keys = { l: false, r: false };
 let tiltGamma = 0, tiltOn = false, tiltAsked = false;
+let tiltSeen = false, tiltDenied = false, tiltFB = false, playT = 0, touchDir = 0, touchId = null;
 function attachTilt() {
   if (tiltOn) return;
   tiltOn = true;
   window.addEventListener("deviceorientation", (e) => {
-    if (e.gamma !== null && e.gamma !== undefined) tiltGamma = e.gamma;
+    if (e.gamma !== null && e.gamma !== undefined) { tiltGamma = e.gamma; tiltSeen = true; }
   });
 }
 // iOS requires a user-gesture prompt for motion sensors; Android grants silently
@@ -108,7 +110,7 @@ function tiltRequest() {
     if (typeof DeviceOrientationEvent !== "undefined" &&
         typeof DeviceOrientationEvent.requestPermission === "function") {
       DeviceOrientationEvent.requestPermission()
-        .then(r => { if (r === "granted") attachTilt(); })
+        .then(r => { if (r === "granted") attachTilt(); else { tiltDenied = true; tiltFB = true; } })
         .catch(() => {});
     } else attachTilt();
   } catch (e) {}
@@ -140,7 +142,7 @@ function reset() {
   player = { x: LW / 2, y: 560, vx: 0, vy: BOUNCE, jet: 0, shield: false, shieldT: 0, inv: 0, face: 1 };
   plats = [{ x: LW / 2 - PW / 2, y: 600, type: "static", vx: 0, broken: false, spring: false }];
   items = []; monsters = []; parts = []; bullets = [];
-  cam = 0; score = 0; deadT = 0; newBest = false;
+  cam = 0; score = 0; deadT = 0; newBest = false; playT = 0; touchDir = 0;
   genY = 600;
   gen();
 }
@@ -172,7 +174,10 @@ function burst(x, y, color, n) {
 }
 function shoot(dir) {
   if (state !== "play") return;
-  bullets.push({ x: player.x + dir * (PR + 4), y: player.y - 2, vx: dir * 950, life: 1.1 });
+  player.face = dir;
+  bullets.push({ x: player.x + dir * 17, y: player.y - 12,
+                 vx: dir * Math.cos(SHOOT_ANG) * BULLET_SPD,
+                 vy: -Math.sin(SHOOT_ANG) * BULLET_SPD, life: 1.1 });
   sShot();
 }
 
@@ -181,10 +186,15 @@ function update(dt) {
   t += dt;
   if (state === "dead") { deadT += dt; updateParts(dt); return; }
   if (state !== "play") return;
+  playT += dt;
+  if (tiltDenied) tiltFB = true;
+  else if (tiltSeen) tiltFB = false;
+  else if (tiltAsked && playT > 3) tiltFB = true;
 
-  // horizontal input (keyboard > tilt)
+  // horizontal input (keyboard > tilt; hold-side steer only as tilt fallback)
   let dir = (keys.r ? 1 : 0) - (keys.l ? 1 : 0);
-  if (dir === 0 && tiltOn && Math.abs(tiltGamma) > 5) dir = tiltGamma > 0 ? 1 : -1;
+  if (dir === 0 && tiltOn && !tiltFB && Math.abs(tiltGamma) > 5) dir = tiltGamma > 0 ? 1 : -1;
+  if (dir === 0 && tiltFB) dir = touchDir;
   if (dir !== 0) player.face = dir;
   if (dir !== 0) {
     player.vx += dir * ACC * dt;
@@ -287,8 +297,8 @@ function update(dt) {
   // bullets
   for (let i = bullets.length - 1; i >= 0; i--) {
     const b = bullets[i];
-    b.x += b.vx * dt; b.life -= dt;
-    if (b.life <= 0 || b.x < -20 || b.x > LW + 20) { bullets.splice(i, 1); continue; }
+    b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+    if (b.life <= 0 || b.x < -20 || b.x > LW + 20 || b.y < cam - 60) { bullets.splice(i, 1); continue; }
     let hit = false;
     for (let j = monsters.length - 1; j >= 0; j--) {
       const m = monsters[j];
@@ -433,7 +443,7 @@ function draw() {
     cx.save();
     cx.shadowColor = "#eafcff"; cx.shadowBlur = 10;
     cx.fillStyle = "#eafcff";
-    cx.fillRect(b.x - 7, sy - 2, 14, 4);
+    cx.beginPath(); cx.arc(b.x, sy, 3.5, 0, 6.283); cx.fill();
     cx.restore();
   }
   // player
@@ -444,12 +454,25 @@ function draw() {
     if (player.inv > 0 && Math.floor(t * 12) % 2 === 0) cx.globalAlpha = 0.4;
     cx.shadowColor = "#7df9ff"; cx.shadowBlur = 16;
     cx.fillStyle = "#7df9ff";
-    cx.beginPath(); cx.ellipse(0, 0, PR + 2, PR, 0, 0, 6.283); cx.fill();
+    // legs (wiggle while steering)
+    const step = Math.sin(t * 14) * 2 * (Math.abs(player.vx) > 20 ? 1 : 0.3);
+    cx.fillRect(-8, 10 + step, 5, 7);
+    cx.fillRect(3, 10 - step, 5, 7);
+    // body
+    cx.beginPath();
+    cx.roundRect(-11, -12, 22, 24, 8);
+    cx.fill();
+    // raised trunk (the muzzle)
+    cx.strokeStyle = "#7df9ff"; cx.lineWidth = 4; cx.lineCap = "round";
+    cx.beginPath();
+    cx.moveTo(player.face * 8, -4);
+    cx.quadraticCurveTo(player.face * 16, -6, player.face * 17, -12);
+    cx.stroke();
     // eyes
     cx.shadowBlur = 0;
     cx.fillStyle = "#04060c";
-    cx.beginPath(); cx.arc(player.face * 4 - 3, -4, 3, 0, 6.283); cx.fill();
-    cx.beginPath(); cx.arc(player.face * 4 + 4, -4, 3, 0, 6.283); cx.fill();
+    cx.beginPath(); cx.arc(player.face * 3 - 3, -5, 2.6, 0, 6.283); cx.fill();
+    cx.beginPath(); cx.arc(player.face * 3 + 4, -5, 2.6, 0, 6.283); cx.fill();
     // jetpack flame
     if (player.jet > 0) {
       cx.fillStyle = "#ffb347";
@@ -467,6 +490,10 @@ function draw() {
   }
   // score
   if (state === "play" || state === "dead") neon(String(score), LW / 2, 74, 52, "#eafcff");
+  if (state === "play") {
+    neon(tiltFB ? "hold sides to steer" : (tiltOn ? "tilt on" : "tilt: waiting…"),
+         12, 26, 12, tiltFB ? "#ffb347" : "#2affd5", "left");
+  }
 
   if (state === "dead") {
     cx.fillStyle = "rgba(4,6,12,0.55)";
@@ -588,8 +615,20 @@ cv.addEventListener("pointerdown", (e) => {
   lastTap = { t: now, x: e.clientX, y: e.clientY };
   if (state === "title" || (state === "dead" && deadT > 0.5)) { startPlay(); return; }
   if (state === "pause") { state = "play"; return; }
-  if (state === "play") shoot(halfDir(e));
+  if (state === "play") {
+    const d = halfDir(e);
+    if (tiltFB) { touchDir = d; touchId = e.pointerId; }
+    shoot(d);
+  }
 });
+cv.addEventListener("pointermove", (e) => {
+  if (state === "play" && tiltFB && touchId !== null && e.pointerId === touchId) touchDir = halfDir(e);
+});
+function endTouch(e) {
+  if (touchId !== null && e.pointerId === touchId) { touchDir = 0; touchId = null; }
+}
+cv.addEventListener("pointerup", endTouch);
+cv.addEventListener("pointercancel", endTouch);
 // iOS long-press suppression: canceling touchstart stops the system gesture
 // (callout/selection/preview) without affecting pointer-event input
 cv.addEventListener("touchstart", (e) => { e.preventDefault(); }, { passive: false });

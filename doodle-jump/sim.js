@@ -212,9 +212,11 @@ const driver = `
   // 14. shooting kills monsters
   startPlay(); clearInput();
   genY = -1000; items = [];
-  monsters = [{ x: player.x + 120, y: player.y, vx: 0, ph: 0, r: 15 }];
+  monsters = [{ x: player.x + 120, y: player.y - 159, vx: 0, ph: 0, r: 15 }];
   shoot(1);
   check("shot-fired", bullets.length === 1);
+  const bAng = Math.atan2(-bullets[0].vy, bullets[0].vx) * 180 / Math.PI;
+  check("shot-angle-45-60", bAng >= 45 && bAng <= 60, "ang=" + bAng.toFixed(1));
   let killed = false;
   for (let i = 0; i < 120; i++) { update(STEP); if (monsters.length === 0) { killed = true; break; } }
   check("shot-kills-monster", killed);
@@ -225,6 +227,14 @@ const driver = `
   player.shield = true; player.shieldT = 0.3;
   for (let i = 0; i < 60; i++) update(STEP);
   check("shield-expires", player.shield === false);
+
+  // 16. hold-steer fallback engages when tilt is unavailable
+  startPlay(); clearInput();
+  genY = -1000; items = []; monsters = [];
+  tiltAsked = true; tiltSeen = false; tiltDenied = false; tiltFB = false; tiltOn = false;
+  for (let i = 0; i < 400; i++) update(STEP);
+  check("tilt-fallback-after-3s", tiltFB === true);
+  tiltAsked = false; tiltFB = false;
 
   console.log(fails === 0 ? "ALL PASS" : fails + " FAILURES");
   if (fails > 0) { (typeof process !== "undefined" ? process : { exit: () => {} }).exit(1); }

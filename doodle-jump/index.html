@@ -22,7 +22,7 @@
 const LW = 420, LH = 640;
 const GRAV = 1500, BOUNCE = -680, SPRING = -1080, JETV = -980, JET_T = 1.6;
 const SHIELD_T = 6;
-const SHOOT_ANG = 55 * Math.PI / 180, BULLET_SPD = 950;
+const SHOOT_ANG = 55 * Math.PI / 180, BULLET_SPD = 1200;
 const FIRE_CD = 0.16;
 const ACC = 2600, VMAX = 400, DEC = 2400;
 const PW = 68, PH = 14, PR = 13;
@@ -419,10 +419,15 @@ function draw() {
     cx.save();
     if (it.kind === "jet") {
       cx.shadowColor = "#ffb347"; cx.shadowBlur = 14;
+      // tank body
+      cx.fillStyle = "#8a9bab";
+      cx.beginPath(); cx.roundRect(it.x - 6, sy - 10, 12, 20, 4); cx.fill();
+      // nozzle
       cx.fillStyle = "#ffb347";
-      cx.beginPath(); cx.ellipse(it.x, sy, 8, 12, 0, 0, 6.283); cx.fill();
+      cx.beginPath(); cx.moveTo(it.x - 4, sy + 10); cx.lineTo(it.x, sy + 16); cx.lineTo(it.x + 4, sy + 10); cx.closePath(); cx.fill();
+      // stripe
       cx.fillStyle = "#ff2d78";
-      cx.beginPath(); cx.moveTo(it.x - 5, sy + 10); cx.lineTo(it.x, sy + 18); cx.lineTo(it.x + 5, sy + 10); cx.closePath(); cx.fill();
+      cx.fillRect(it.x - 5, sy - 2, 10, 3);
     } else {
       cx.shadowColor = "#2affd5"; cx.shadowBlur = 14;
       cx.strokeStyle = "#2affd5"; cx.lineWidth = 3;
@@ -498,12 +503,27 @@ function draw() {
     cx.fillStyle = "#04060c";
     cx.beginPath(); cx.arc(player.face * 3 - 3, -5, 2.6, 0, 6.283); cx.fill();
     cx.beginPath(); cx.arc(player.face * 3 + 4, -5, 2.6, 0, 6.283); cx.fill();
-    // jetpack flame
+    // jetpack (two tanks on the back + flame)
     if (player.jet > 0) {
+      cx.save();
+      cx.shadowColor = "#ffb347"; cx.shadowBlur = 10;
+      cx.fillStyle = "#8a9bab";
+      // left tank
+      cx.beginPath(); cx.roundRect(-17, -8, 7, 16, 3); cx.fill();
+      // right tank
+      cx.beginPath(); cx.roundRect(10, -8, 7, 16, 3); cx.fill();
+      // tank caps
       cx.fillStyle = "#ffb347";
+      cx.fillRect(-16, -10, 5, 3);
+      cx.fillRect(11, -10, 5, 3);
+      // flame from each tank
+      cx.fillStyle = "#ffb347";
+      const fl = 10 + Math.random() * 6;
       cx.beginPath();
-      cx.moveTo(-6, PR); cx.lineTo(0, PR + 12 + Math.random() * 6); cx.lineTo(6, PR);
-      cx.closePath(); cx.fill();
+      cx.moveTo(-15, 8); cx.lineTo(-13.5, 8 + fl); cx.lineTo(-12, 8); cx.closePath(); cx.fill();
+      cx.beginPath();
+      cx.moveTo(12, 8); cx.lineTo(13.5, 8 + fl); cx.lineTo(15, 8); cx.closePath(); cx.fill();
+      cx.restore();
     }
     // shield ring (blinks in the last 1.5s)
     if (player.shield && !(player.shieldT < 1.5 && Math.floor(t * 8) % 2 === 0)) {

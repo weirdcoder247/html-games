@@ -105,8 +105,12 @@ function attachTilt() {
   });
 }
 function isStandalone() {
-  try { return window.matchMedia("(display-mode: standalone)").matches || !!navigator.standalone; }
-  catch (e) { return !!navigator.standalone; }
+  try {
+    if (typeof window.matchMedia === "function" &&
+        window.matchMedia("(display-mode: standalone)").matches) return true;
+  } catch (e) {}
+  try { return typeof navigator !== "undefined" && !!navigator.standalone; } catch (e) {}
+  return false;
 }
 // iOS requires a user-gesture prompt for motion sensors; Android grants silently
 function tiltRequest() {

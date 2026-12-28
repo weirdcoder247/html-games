@@ -95,9 +95,10 @@ let player = null, plats = [], items = [], monsters = [], parts = [], bullets = 
 let cam = 0, score = 0, deadT = 0, newBest = false, t = 0, genY = 600;
 let keys = { l: false, r: false };
 let tiltGamma = 0, tiltOn = false, tiltAsked = false;
-let tiltSeen = false, tiltDenied = false, tiltFB = false, playT = 0, touchDir = 0, touchId = null;
+let tiltSeen = false, tiltDenied = false, tiltFB = false, playT = 0, touchDir = 0;
 let fireHeld = false, fireId = null, fireDir = 1, fireCd = 0, keysFire = false, tiltWhy = "";
 let tiltAttempts = 0;
+let joyId = null, joyPX0 = 0, joyLX = 0, joyLY = 0, joyOn = false;
 function attachTilt() {
   if (tiltOn) return;
   tiltOn = true;
@@ -155,6 +156,7 @@ function reset() {
   items = []; monsters = []; parts = []; bullets = [];
   cam = 0; score = 0; deadT = 0; newBest = false; playT = 0; touchDir = 0;
   fireHeld = false; keysFire = false; fireCd = 0; shotsFired = 0;
+  joyId = null; joyOn = false; touchDir = 0;
   genY = 600;
   gen();
 }
@@ -512,8 +514,26 @@ function draw() {
   // score
   if (state === "play" || state === "dead") neon(String(score), LW / 2, 74, 52, "#eafcff");
   if (state === "play") {
-    neon(tiltFB ? ("tilt: " + (tiltWhy || "?") + " — hold sides") : (tiltOn ? "tilt on" : "tilt: tap to allow motion"),
+    neon(tiltFB ? ("tilt: " + (tiltWhy || "?") + " — drag left · hold right") : (tiltOn ? "tilt on" : "tilt: tap to allow motion"),
          12, 26, 12, tiltFB ? "#ffb347" : "#2affd5", "left");
+    if (tiltFB) {
+      // joystick affordance: base ring (at touch origin once engaged) + knob
+      const jx = joyOn ? joyLX : LW * 0.18, jy = joyOn ? joyLY : LH - 90;
+      cx.save();
+      cx.globalAlpha = joyOn ? 0.85 : 0.3;
+      cx.strokeStyle = "#2affd5"; cx.lineWidth = 2;
+      cx.beginPath(); cx.arc(jx, jy, 34, 0, 6.283); cx.stroke();
+      cx.fillStyle = "#2affd5";
+      cx.beginPath(); cx.arc(jx + touchDir * 30, jy, 13, 0, 6.283); cx.fill();
+      cx.restore();
+      if (!joyOn) {
+        cx.save(); cx.globalAlpha = 0.3;
+        cx.strokeStyle = "#ffb347"; cx.lineWidth = 2;
+        cx.beginPath(); cx.arc(LW * 0.85, LH - 90, 26, 0, 6.283); cx.stroke();
+        cx.restore();
+        neon("FIRE", LW * 0.85, LH - 94, 10, "#ffb347");
+      }
+    }
   }
 
   if (state === "dead") {
@@ -559,7 +579,7 @@ function drawTitle() {
   neon("BEST " + best, LW / 2, LH * 0.65, 20, "#2affd5");
   neon("Bounce up · grab springs & jetpacks", LW / 2, LH * 0.73, 14, "#5b7a8c");
   neon("Avoid the pink spikes — or shoot them", LW / 2, LH * 0.77, 14, "#5b7a8c");
-  neon("Tilt to steer · hold sides to keep shooting", LW / 2, LH * 0.81, 14, "#5b7a8c");
+  neon(tiltFB ? "Drag left to steer · hold right to fire" : "Tilt to steer · hold sides to keep shooting", LW / 2, LH * 0.81, 14, "#5b7a8c");
   neon("Arrows move · Space shoot · P pause · M mute · F full · L list", LW / 2, LH - 28, 12, "#5b7a8c");
 }
 
@@ -612,7 +632,8 @@ window.addEventListener("keyup", (e) => {
   else if (k === "Space") keysFire = false;
 });
 
-// touch: hold left/right half of the screen to steer
+// touch: when tilt is unavailable — left 55% of screen = drag joystick,
+// right 45% = hold to fire; otherwise side taps only fire (tilt steers)
 function halfDir(e) {
   const rect = cv.getBoundingClientRect();
   return (e.clientX - rect.left) < rect.width / 2 ? -1 : 1;
@@ -639,19 +660,32 @@ cv.addEventListener("pointerdown", (e) => {
   if (state === "title" || (state === "dead" && deadT > 0.5)) { startPlay(); return; }
   if (state === "pause") { state = "play"; return; }
   if (state === "play") {
-    const d = halfDir(e);
-    if (tiltFB) { touchDir = d; touchId = e.pointerId; }
-    fireDir = d; fireHeld = true; fireId = e.pointerId;
-    shoot(d);
+    const rect = cv.getBoundingClientRect();
+    const fx = (e.clientX - rect.left) / rect.width;
+    if (tiltFB && fx < 0.55) {
+      joyId = e.pointerId; joyOn = true;
+      joyPX0 = e.clientX;
+      joyLX = (e.clientX - rect.left) / fit; joyLY = (e.clientY - rect.top) / fit;
+      touchDir = 0;
+    } else {
+      const d = tiltFB ? player.face : halfDir(e);
+      fireDir = d; fireHeld = true; fireId = e.pointerId;
+      shoot(d);
+    }
   }
 });
 cv.addEventListener("pointermove", (e) => {
   if (state !== "play") return;
-  if (fireHeld && e.pointerId === fireId) fireDir = halfDir(e);
-  if (tiltFB && touchId !== null && e.pointerId === touchId) touchDir = halfDir(e);
+  if (joyId !== null && e.pointerId === joyId) {
+    const dx = e.clientX - joyPX0;
+    const dz = 12, full = 60;
+    const a = Math.abs(dx);
+    touchDir = a < dz ? 0 : Math.sign(dx) * Math.min(1, (a - dz) / (full - dz));
+  }
+  if (fireHeld && e.pointerId === fireId) fireDir = tiltFB ? player.face : halfDir(e);
 });
 function endTouch(e) {
-  if (touchId !== null && e.pointerId === touchId) { touchDir = 0; touchId = null; }
+  if (joyId !== null && e.pointerId === joyId) { joyId = null; joyOn = false; touchDir = 0; }
   if (e.pointerId === fireId) { fireHeld = false; fireId = null; }
 }
 cv.addEventListener("pointerup", endTouch);

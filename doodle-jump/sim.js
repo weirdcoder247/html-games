@@ -255,6 +255,18 @@ const driver = `
   check("space-autofire", bullets.length >= 1, "bullets=" + bullets.length);
   keysFire = false;
 
+  // 19. fallback joystick steering (tilt unavailable)
+  startPlay(); clearInput();
+  tiltFB = true; tiltSeen = false; tiltDenied = false; tiltAsked = false;
+  const jx0 = player.x;
+  touchDir = -1;
+  for (let i = 0; i < 30; i++) update(STEP);
+  check("joystick-steer", player.x < jx0 - 1, "x " + jx0 + "->" + player.x);
+  touchDir = 0;
+  for (let i = 0; i < 30; i++) update(STEP);
+  check("joystick-release", Math.abs(player.vx) < 0.01, "vx=" + player.vx);
+  tiltFB = false;
+
   console.log(fails === 0 ? "ALL PASS" : fails + " FAILURES");
   if (fails > 0) { (typeof process !== "undefined" ? process : { exit: () => {} }).exit(1); }
 })();

@@ -91,7 +91,7 @@ const sDie    = () => { noiseHit(); beep(120, 0.3, "sawtooth", 0.1, -80); };
 
 // ---------- state ----------
 let state = "title"; // title | play | dead | pause
-let player = null, plats = [], items = [], monsters = [], parts = [], bullets = [];
+let player = null, plats = [], items = [], monsters = [], parts = [], bullets = [], shotsFired = 0;
 let cam = 0, score = 0, deadT = 0, newBest = false, t = 0, genY = 600;
 let keys = { l: false, r: false };
 let tiltGamma = 0, tiltOn = false, tiltAsked = false;
@@ -153,7 +153,7 @@ function reset() {
   plats = [{ x: LW / 2 - PW / 2, y: 600, type: "static", vx: 0, broken: false, spring: false }];
   items = []; monsters = []; parts = []; bullets = [];
   cam = 0; score = 0; deadT = 0; newBest = false; playT = 0; touchDir = 0;
-  fireHeld = false; keysFire = false; fireCd = 0;
+  fireHeld = false; keysFire = false; fireCd = 0; shotsFired = 0;
   genY = 600;
   gen();
 }
@@ -185,6 +185,7 @@ function burst(x, y, color, n) {
 }
 function shoot(dir) {
   if (state !== "play") return;
+  shotsFired++;
   player.face = dir;
   bullets.push({ x: player.x + dir * 17, y: player.y - 12,
                  vx: dir * Math.cos(SHOOT_ANG) * BULLET_SPD,

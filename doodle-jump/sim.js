@@ -241,11 +241,11 @@ const driver = `
   genY = -1000; items = []; monsters = [];
   fireHeld = true; fireDir = 1; fireId = 1; fireCd = 0;
   for (let i = 0; i < 60; i++) update(STEP);
-  check("hold-fire-repeats", bullets.length >= 2, "bullets=" + bullets.length);
+  const s0 = shotsFired;
+  check("hold-fire-repeats", s0 >= 3, "shots=" + s0);
   fireHeld = false; fireId = null;
-  const n0 = bullets.length;
   for (let i = 0; i < 30; i++) update(STEP);
-  check("hold-fire-stops", bullets.length === n0, "before=" + n0 + " after=" + bullets.length);
+  check("hold-fire-stops", shotsFired === s0, "before=" + s0 + " after=" + shotsFired);
 
   // 18. Space held auto-fires
   startPlay(); clearInput();

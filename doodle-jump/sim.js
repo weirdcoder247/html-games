@@ -51,7 +51,7 @@ const driver = `
     if (dx > LW / 2) dx -= LW; else if (dx < -LW / 2) dx += LW;
     return dx;
   }
-  function clearInput() { keys.l = keys.r = false; touchDir = 0; }
+  function clearInput() { keys.l = keys.r = false; }
   function botStep() {
     clearInput();
     let avoid = 0;
@@ -154,7 +154,7 @@ const driver = `
   // 7. shield absorbs a monster hit
   startPlay(); clearInput();
   genY = -1000; items = [];
-  player.shield = true;
+  player.shield = true; player.shieldT = SHIELD_T;
   monsters = [{ x: player.x, y: player.y, vx: 0, ph: 0, r: 15 }];
   update(STEP);
   check("shield-monster", monsters.length === 0 && !player.shield && state === "play",
@@ -208,6 +208,23 @@ const driver = `
   update(STEP); update(STEP); update(STEP);
   check("tilt-left", player.vx < 0, "vx=" + player.vx);
   tiltGamma = 0; tiltOn = false;
+
+  // 14. shooting kills monsters
+  startPlay(); clearInput();
+  genY = -1000; items = [];
+  monsters = [{ x: player.x + 120, y: player.y, vx: 0, ph: 0, r: 15 }];
+  shoot(1);
+  check("shot-fired", bullets.length === 1);
+  let killed = false;
+  for (let i = 0; i < 120; i++) { update(STEP); if (monsters.length === 0) { killed = true; break; } }
+  check("shot-kills-monster", killed);
+
+  // 15. shield expires on its timer
+  startPlay(); clearInput();
+  genY = -1000; items = []; monsters = [];
+  player.shield = true; player.shieldT = 0.3;
+  for (let i = 0; i < 60; i++) update(STEP);
+  check("shield-expires", player.shield === false);
 
   console.log(fails === 0 ? "ALL PASS" : fails + " FAILURES");
   if (fails > 0) { (typeof process !== "undefined" ? process : { exit: () => {} }).exit(1); }

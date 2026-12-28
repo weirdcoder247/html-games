@@ -21,6 +21,7 @@
 // ---------- logical coords ----------
 const LW = 420, LH = 640;
 const GRAV = 1500, BOUNCE = -680, SPRING = -1080, JETV = -980, JET_T = 1.6;
+const SHIELD_T = 6;
 const ACC = 2600, VMAX = 400, DEC = 2400;
 const PW = 68, PH = 14, PR = 13;
 const STEP = 1 / 120;
@@ -82,14 +83,15 @@ const sSpring = () => beep(420, 0.22, "square", 0.07, 700);
 const sJet    = () => { noiseHit(0.14, 0.4); beep(180, 0.4, "sawtooth", 0.05, 240); };
 const sPick   = () => { beep(880, 0.08, "square", 0.06); setTimeout(() => beep(1320, 0.1, "square", 0.06), 70); };
 const sPop    = () => beep(700, 0.12, "square", 0.07, -420);
+const sShot   = () => beep(950, 0.08, "square", 0.05, -520);
 const sBreak  = () => noiseHit(0.16, 0.18);
 const sDie    = () => { noiseHit(); beep(120, 0.3, "sawtooth", 0.1, -80); };
 
 // ---------- state ----------
 let state = "title"; // title | play | dead | pause
-let player = null, plats = [], items = [], monsters = [], parts = [];
+let player = null, plats = [], items = [], monsters = [], parts = [], bullets = [];
 let cam = 0, score = 0, deadT = 0, newBest = false, t = 0, genY = 600;
-let keys = { l: false, r: false }, touchDir = 0, touchId = null;
+let keys = { l: false, r: false };
 let tiltGamma = 0, tiltOn = false, tiltAsked = false;
 function attachTilt() {
   if (tiltOn) return;
@@ -135,9 +137,9 @@ function diff() { return Math.min(1, alt() / 6000); }
 function spacing() { return 76 + 52 * diff() + Math.random() * 20; }
 
 function reset() {
-  player = { x: LW / 2, y: 560, vx: 0, vy: BOUNCE, jet: 0, shield: false, inv: 0, face: 1 };
+  player = { x: LW / 2, y: 560, vx: 0, vy: BOUNCE, jet: 0, shield: false, shieldT: 0, inv: 0, face: 1 };
   plats = [{ x: LW / 2 - PW / 2, y: 600, type: "static", vx: 0, broken: false, spring: false }];
-  items = []; monsters = []; parts = [];
+  items = []; monsters = []; parts = []; bullets = [];
   cam = 0; score = 0; deadT = 0; newBest = false;
   genY = 600;
   gen();
@@ -168,6 +170,11 @@ function burst(x, y, color, n) {
     parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 40, life: 0.5 + Math.random() * 0.3, color });
   }
 }
+function shoot(dir) {
+  if (state !== "play") return;
+  bullets.push({ x: player.x + dir * (PR + 4), y: player.y - 2, vx: dir * 950, life: 1.1 });
+  sShot();
+}
 
 // ---------- update ----------
 function update(dt) {
@@ -175,10 +182,9 @@ function update(dt) {
   if (state === "dead") { deadT += dt; updateParts(dt); return; }
   if (state !== "play") return;
 
-  // horizontal input (keyboard > tilt > touch hold)
+  // horizontal input (keyboard > tilt)
   let dir = (keys.r ? 1 : 0) - (keys.l ? 1 : 0);
   if (dir === 0 && tiltOn && Math.abs(tiltGamma) > 5) dir = tiltGamma > 0 ? 1 : -1;
-  if (dir === 0) dir = touchDir;
   if (dir !== 0) player.face = dir;
   if (dir !== 0) {
     player.vx += dir * ACC * dt;
@@ -202,6 +208,7 @@ function update(dt) {
     if (player.vy > 900) player.vy = 900;
   }
   if (player.inv > 0) player.inv -= dt;
+  if (player.shield) { player.shieldT -= dt; if (player.shieldT <= 0) player.shield = false; }
   const prevY = player.y;
   player.y += player.vy * dt;
 
@@ -249,7 +256,7 @@ function update(dt) {
     const dx = it.x - player.x, dy = it.y - player.y;
     if (dx * dx + dy * dy < (PR + 13) * (PR + 13)) {
       if (it.kind === "jet") { player.jet = JET_T; player.vy = JETV; sJet(); }
-      else { player.shield = true; sPick(); }
+      else { player.shield = true; player.shieldT = SHIELD_T; sPick(); }
       burst(it.x, it.y, it.kind === "jet" ? "#ffb347" : "#2affd5", 8);
       items.splice(i, 1);
     } else if (it.y > cam + LH + 80) items.splice(i, 1);
@@ -275,6 +282,27 @@ function update(dt) {
       if (player.inv <= 0) { die(); return; }
     }
     if (m.y > cam + LH + 80) monsters.splice(i, 1);
+  }
+
+  // bullets
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    b.x += b.vx * dt; b.life -= dt;
+    if (b.life <= 0 || b.x < -20 || b.x > LW + 20) { bullets.splice(i, 1); continue; }
+    let hit = false;
+    for (let j = monsters.length - 1; j >= 0; j--) {
+      const m = monsters[j];
+      const my = m.y + Math.sin(m.ph) * 6;
+      const dx = m.x - b.x, dy = my - b.y;
+      if (dx * dx + dy * dy < (m.r + 5) * (m.r + 5)) {
+        monsters.splice(j, 1);
+        burst(m.x, my, "#ff2d78", 14);
+        sPop();
+        hit = true;
+        break;
+      }
+    }
+    if (hit) bullets.splice(i, 1);
   }
 
   updateParts(dt);
@@ -399,6 +427,15 @@ function draw() {
     cx.fillRect(p.x - 2, p.y - cam - 2, 4, 4);
   }
   cx.globalAlpha = 1;
+  // bullets
+  for (const b of bullets) {
+    const sy = b.y - cam;
+    cx.save();
+    cx.shadowColor = "#eafcff"; cx.shadowBlur = 10;
+    cx.fillStyle = "#eafcff";
+    cx.fillRect(b.x - 7, sy - 2, 14, 4);
+    cx.restore();
+  }
   // player
   if (player) {
     const sy = player.y - cam;
@@ -420,8 +457,8 @@ function draw() {
       cx.moveTo(-6, PR); cx.lineTo(0, PR + 12 + Math.random() * 6); cx.lineTo(6, PR);
       cx.closePath(); cx.fill();
     }
-    // shield ring
-    if (player.shield) {
+    // shield ring (blinks in the last 1.5s)
+    if (player.shield && !(player.shieldT < 1.5 && Math.floor(t * 8) % 2 === 0)) {
       cx.strokeStyle = "#2affd5"; cx.lineWidth = 2;
       cx.shadowColor = "#2affd5"; cx.shadowBlur = 10;
       cx.beginPath(); cx.arc(0, 0, PR + 7, 0, 6.283); cx.stroke();
@@ -473,9 +510,9 @@ function drawTitle() {
   cx.globalAlpha = 1;
   neon("BEST " + best, LW / 2, LH * 0.65, 20, "#2affd5");
   neon("Bounce up · grab springs & jetpacks", LW / 2, LH * 0.73, 14, "#5b7a8c");
-  neon("Avoid the pink spikes!", LW / 2, LH * 0.77, 14, "#5b7a8c");
-  neon("Tilt to steer · or hold screen sides", LW / 2, LH * 0.81, 14, "#5b7a8c");
-  neon("← → move · P pause · M mute · F fullscreen · L list", LW / 2, LH - 28, 13, "#5b7a8c");
+  neon("Avoid the pink spikes — or shoot them", LW / 2, LH * 0.77, 14, "#5b7a8c");
+  neon("Tilt to steer · tap sides to shoot", LW / 2, LH * 0.81, 14, "#5b7a8c");
+  neon("Arrows move · Space shoot · P pause · M mute · F full · L list", LW / 2, LH - 28, 12, "#5b7a8c");
 }
 
 // ---------- loop (fixed timestep) ----------
@@ -499,7 +536,13 @@ window.addEventListener("keydown", (e) => {
   const k = e.code;
   if (k === "ArrowLeft" || k === "KeyA") { keys.l = true; e.preventDefault(); }
   else if (k === "ArrowRight" || k === "KeyD") { keys.r = true; e.preventDefault(); }
-  else if (k === "Space" || k === "Enter" || k === "ArrowUp" || k === "KeyW") {
+  else if (k === "Space") {
+    e.preventDefault(); audio();
+    if (state === "play") shoot(player.face);
+    else if (state === "title" || (state === "dead" && deadT > 0.5)) startPlay();
+    else if (state === "pause") state = "play";
+  }
+  else if (k === "Enter" || k === "ArrowUp" || k === "KeyW") {
     e.preventDefault(); audio();
     if (state === "title" || (state === "dead" && deadT > 0.5)) startPlay();
     else if (state === "pause") state = "play";
@@ -545,16 +588,8 @@ cv.addEventListener("pointerdown", (e) => {
   lastTap = { t: now, x: e.clientX, y: e.clientY };
   if (state === "title" || (state === "dead" && deadT > 0.5)) { startPlay(); return; }
   if (state === "pause") { state = "play"; return; }
-  if (state === "play") { touchDir = halfDir(e); touchId = e.pointerId; }
+  if (state === "play") shoot(halfDir(e));
 });
-cv.addEventListener("pointermove", (e) => {
-  if (state === "play" && touchId !== null && e.pointerId === touchId) touchDir = halfDir(e);
-});
-function endTouch(e) {
-  if (touchId !== null && e.pointerId === touchId) { touchDir = 0; touchId = null; }
-}
-cv.addEventListener("pointerup", endTouch);
-cv.addEventListener("pointercancel", endTouch);
 // iOS long-press suppression: canceling touchstart stops the system gesture
 // (callout/selection/preview) without affecting pointer-event input
 cv.addEventListener("touchstart", (e) => { e.preventDefault(); }, { passive: false });

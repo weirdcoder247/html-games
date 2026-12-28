@@ -267,6 +267,21 @@ const driver = `
   check("joystick-release", Math.abs(player.vx) < 0.01, "vx=" + player.vx);
   tiltFB = false;
 
+  // 20. analog tilt steering: gentle near deadzone, full at deep tilt
+  const tiltRun = (gamma) => {
+    startPlay(); clearInput();
+    tiltOn = true; tiltFB = false; tiltSeen = true; tiltDenied = false; tiltAsked = false;
+    tiltGamma = gamma;
+    const x0 = player.x;
+    for (let i = 0; i < 40; i++) update(STEP);
+    return Math.abs(player.x - x0);
+  };
+  const gGentle = tiltRun(TILT_DZ + 2);
+  const gFull = tiltRun(60);
+  check("tilt-analog", gGentle > 0 && gFull > gGentle * 1.5,
+        "gentle=" + gGentle.toFixed(1) + " full=" + gFull.toFixed(1));
+  tiltGamma = 0; tiltOn = false; tiltSeen = false;
+
   console.log(fails === 0 ? "ALL PASS" : fails + " FAILURES");
   if (fails > 0) { (typeof process !== "undefined" ? process : { exit: () => {} }).exit(1); }
 })();

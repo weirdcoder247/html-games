@@ -23,6 +23,9 @@ const LW = 420, LH = 640;
 const GRAV = 1500, BOUNCE = -680, SPRING = -1080, JETV = -980, JET_T = 1.6;
 const SHIELD_T = 6;
 const SHOOT_ANG = 55 * Math.PI / 180, BULLET_SPD = 1600;
+// tilt sensitivity: deadzone (deg) and full-deflection (deg) — raise TILT_DZ
+// for less twitchy steering, lower TILT_FULL for faster ramp to max speed
+const TILT_DZ = 8, TILT_FULL = 28;
 const FIRE_CD = 0.16;
 const ACC = 2600, VMAX = 400, DEC = 2400;
 const PW = 68, PH = 14, PR = 13;
@@ -211,16 +214,19 @@ function update(dt) {
     if (!tiltWhy) tiltWhy = isStandalone() ? "webapp - open in Safari" : "no sensor";
   }
 
-  // horizontal input (keyboard > tilt; hold-side steer only as tilt fallback)
+  // horizontal input (keyboard > tilt; joystick only as tilt fallback).
+  // Tilt is analog: deadzone at TILT_DZ, ramps to full steering at TILT_FULL.
   let dir = (keys.r ? 1 : 0) - (keys.l ? 1 : 0);
-  if (dir === 0 && tiltOn && !tiltFB && Math.abs(tiltGamma) > 5) dir = tiltGamma > 0 ? 1 : -1;
+  if (dir === 0 && tiltOn && !tiltFB && Math.abs(tiltGamma) > TILT_DZ) {
+    dir = Math.sign(tiltGamma) * Math.min(1, (Math.abs(tiltGamma) - TILT_DZ) / (TILT_FULL - TILT_DZ));
+  }
   if (dir === 0 && tiltFB) dir = touchDir;
   if (fireCd > 0) fireCd -= dt;
   if ((fireHeld || keysFire) && fireCd <= 0) {
     shoot(fireHeld ? fireDir : player.face);
     fireCd = FIRE_CD;
   }
-  if (dir !== 0) player.face = dir;
+  if (dir !== 0) player.face = Math.sign(dir);
   if (dir !== 0) {
     player.vx += dir * ACC * dt;
   } else {

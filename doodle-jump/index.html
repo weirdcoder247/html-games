@@ -97,6 +97,7 @@ let keys = { l: false, r: false };
 let tiltGamma = 0, tiltOn = false, tiltAsked = false;
 let tiltSeen = false, tiltDenied = false, tiltFB = false, playT = 0, touchDir = 0, touchId = null;
 let fireHeld = false, fireId = null, fireDir = 1, fireCd = 0, keysFire = false, tiltWhy = "";
+let tiltAttempts = 0;
 function attachTilt() {
   if (tiltOn) return;
   tiltOn = true;
@@ -114,14 +115,14 @@ function isStandalone() {
 }
 // iOS requires a user-gesture prompt for motion sensors; Android grants silently
 function tiltRequest() {
-  if (tiltAsked) return;
-  tiltAsked = true;
+  if (tiltOn || tiltAttempts >= 3) return;
+  tiltAsked = true; tiltAttempts++;
   try {
     if (typeof DeviceOrientationEvent !== "undefined" &&
         typeof DeviceOrientationEvent.requestPermission === "function") {
       DeviceOrientationEvent.requestPermission()
         .then(r => { if (r === "granted") attachTilt(); else { tiltDenied = true; tiltFB = true; tiltWhy = "denied"; } })
-        .catch(() => { tiltFB = true; tiltWhy = "blocked"; });
+        .catch((err) => { tiltFB = true; tiltWhy = "blocked:" + ((err && err.name) || "?"); });
     } else attachTilt();
   } catch (e) {}
 }

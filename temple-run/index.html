@@ -121,6 +121,7 @@ const G = {
   muted: false,
   lastTapTs: 0,
   turns: [],                    // view-only: queued path turns (spawnDue -> pathExtend)
+  patSinceTurn: 0,              // view-only: patterns since last turn (pacing)
   lastTurnSign: 0,
 };
 const els = {};
@@ -240,19 +241,28 @@ function spawnDue() {
     const gap = Math.max(13, 26 - G.dist / 250);
     // Turns live in the gap BETWEEN patterns, so patterns always sit on
     // straights. The view path generator consumes G.turns; the sim never
-    // reads it. turn.s stays >= 10m beyond the generator horizon (dist+140)
+    // reads it. turn.s stays >= 10m beyond the generator horizon (dist+260)
     // at record time, so the generator can never outrun the decision.
     let gapUsed = gap;
     const dNow = Math.min(1, G.dist / 1200);
-    if (G.dist >= 80 && G.rng() < 0.45 + 0.3 * dNow) {
+    // Turn must land AHEAD of the view generator horizon (dist+260) or the
+    // generator has already passed it and the turn gets dropped unseen.
+    // 300+len guarantees that margin; the arc then falls between the current
+    // pattern and the next pattern's spawn zone (straight-lead-in).
+    let pTurn = 0.5 + 0.3 * dNow;
+    if (G.patSinceTurn >= 2) pTurn = 1;   // guarantee a turn within 3 patterns
+    if (G.dist >= 80 && G.rng() < pTurn) {
       const ang = (30 + G.rng() * 50) * Math.PI / 180;     // 30-80 degrees
       const rad = 24 + G.rng() * 10;
       let sign = G.rng() < 0.5 ? -1 : 1;
       if (sign === G.lastTurnSign && G.rng() < 0.6) sign = -sign;
       G.lastTurnSign = sign;
       const arcLen = rad * ang;
-      G.turns.push({ s: G.dist + SPAWN_AHEAD + pat.len + 15, ang: ang, sign: sign, rad: rad });
+      G.turns.push({ s: G.dist + 300 + pat.len, ang: ang, sign: sign, rad: rad });
       gapUsed = gap + arcLen + 18;
+      G.patSinceTurn = 0;
+    } else {
+      G.patSinceTurn++;
     }
     G.nextSpawnAt += pat.len + gapUsed;
   }
@@ -265,7 +275,7 @@ function startRun() {
   G.lane = 1; G.laneX = 0; G.y = 0; G.vy = 0; G.grounded = true; G.slide = 0;
   G.obs = []; G.coinsArr = [];
   G.nextSpawnAt = 26; G.newBest = false;
-  G.turns = []; G.lastTurnSign = 0;
+  G.turns = []; G.lastTurnSign = 0; G.patSinceTurn = 0;
   showScreen('play');
   sfx('start');
 }

@@ -10,6 +10,7 @@ Single-file, dependency-free HTML5 canvas games. No build step, no network, no a
 - **Neon Asteroids** (`asteroids/`) — vector arcade shooter: inertia physics with friction, screen wrap, hyperspace, UFO saucers, escalating waves, WebAudio SFX. Keyboard + touch (virtual joystick: drag the left half to aim and thrust; PWA-ready for iOS Home Screen app mode).
 - **Tetris — Neon** (`tetris/`) — guideline Tetris: SRS wall kicks, 7-bag randomizer, hold, ghost piece, DAS/ARR, lock delay, procedural synthwave soundtrack. Keyboard + touch (on-screen control bar; PWA-ready, portrait app mode).
 - **Breakout** (`breakout/`) — brick breaker with multi-hit bricks, particle bursts, level ramp, WebAudio SFX. Keyboard/mouse + touch (drag to move, lift to launch; PWA-ready).
+- **Temple Run — Neon** (`temple-run/`) — 3D endless-runner clone (Three.js, inlined): 3-lane track, jump / slide / air-dive, escalating speed ramp, difficulty-weighted obstacle patterns (hurdles, walls, low beams, beam+hurdle combos, slalom, zigzag), coin pickups, WebAudio SFX, localStorage best score. Keyboard + touch swipe; PWA-ready. Headless-verified (`sim.js`).
 
 More games may land here as they get polished.
 
@@ -41,6 +42,8 @@ then visit <http://localhost:8765/>.
 **Tetris:** ← → move · ↓ soft drop · Space hard drop · ↑ / X rotate CW · Z rotate CCW · C / Shift hold · M music · P pause · R restart · Q title · F fullscreen · L back to game list · touch: on-screen bar (◀ ▼ ▶ · ↺ ↻ · HOLD · DROP · pause · restart).
 
 **Breakout:** mouse or ← → / A D move · Space / click launch · P pause · R restart · Q title · F fullscreen · L back to game list · touch: drag to move, lift finger to launch, ❚❚ button to pause.
+
+**Temple Run:** ← → / A D switch lane · ↑ / W / Space jump · ↓ / S slide (hold in air to dive) · P pause · R restart · Q title · M mute · F fullscreen · L back to game list · touch: swipe ← → lane, swipe ↑ jump, swipe ↓ slide, ❚❚ button to pause, double-tap fullscreen.
 
 ## Notes
 

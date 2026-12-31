@@ -120,6 +120,8 @@ const G = {
   rng: Math.random,             // harness may seed this
   muted: false,
   lastTapTs: 0,
+  turns: [],                    // view-only: queued path turns (spawnDue -> pathExtend)
+  lastTurnSign: 0,
 };
 const els = {};
 
@@ -147,7 +149,9 @@ function pickWeighted(weights) {
 }
 
 // Invariants enforced here: never walls in all 3 lanes at one z; never a wall
-// together with a beam; every pattern is survivable with lane-change + jump + slide.
+// together with a beam; gaps are standalone patterns (never overlap other
+// obstacles) and sized so the arrival-speed jump always clears them; every
+// pattern is survivable with lane-change + jump + slide.
 function makePattern() {
   const d = Math.min(1, G.dist / 1200);   // difficulty 0..1
   const kind = pickWeighted([
@@ -159,6 +163,7 @@ function makePattern() {
     ['zigzag', 0.4 + 1.6 * d],
     ['beamHurdle', 0.3 + 1.5 * d],
     ['slalom', 0.15 * d],
+    ['gap', 0.35 + 1.1 * d],
   ]);
   const lane = () => Math.floor(G.rng() * 3);
   const items = [];
@@ -203,6 +208,18 @@ function makePattern() {
     items.push({ type: 'wall', lane: seq[1], dz: 12 });
     items.push({ type: 'wall', lane: seq[2], dz: 24 });
     len = 30;
+  } else if (kind === 'gap') {
+    // Chasm: full-width (jump) or lane pits (dodge or jump). Width scales with
+    // the speed the runner will have AT ARRIVAL so the jump always clears it.
+    const vArr = Math.min(MAX_SPEED, START_SPEED + (G.dist + SPAWN_AHEAD) * SPEED_RAMP);
+    const w = Math.min(3.0, Math.max(1.6, 0.708 * vArr * 0.35));
+    if (G.rng() < 0.6) {
+      items.push({ type: 'gap', lane: -1, dz: 0, w: w });
+    } else {
+      const ls = shuffleLanes(G.rng() < 0.5 ? 1 : 2);
+      for (let i = 0; i < ls.length; i++) items.push({ type: 'gap', lane: ls[i], dz: 0, w: w });
+    }
+    len = w + 12;
   }
   return { kind: kind, items: items, len: len };
 }
@@ -217,11 +234,27 @@ function spawnDue() {
       if (it.type === 'coin') {
         G.coinsArr.push({ lane: it.lane, z: z, y: it.y, dead: false });
       } else {
-        G.obs.push({ type: it.type, lane: it.lane, z: z, done: false });
+        G.obs.push({ type: it.type, lane: it.lane, z: z, done: false, w: it.w || 0 });
       }
     }
     const gap = Math.max(13, 26 - G.dist / 250);
-    G.nextSpawnAt += pat.len + gap;
+    // Turns live in the gap BETWEEN patterns, so patterns always sit on
+    // straights. The view path generator consumes G.turns; the sim never
+    // reads it. turn.s stays >= 10m beyond the generator horizon (dist+140)
+    // at record time, so the generator can never outrun the decision.
+    let gapUsed = gap;
+    const dNow = Math.min(1, G.dist / 1200);
+    if (G.dist >= 80 && G.rng() < 0.45 + 0.3 * dNow) {
+      const ang = (30 + G.rng() * 50) * Math.PI / 180;     // 30-80 degrees
+      const rad = 24 + G.rng() * 10;
+      let sign = G.rng() < 0.5 ? -1 : 1;
+      if (sign === G.lastTurnSign && G.rng() < 0.6) sign = -sign;
+      G.lastTurnSign = sign;
+      const arcLen = rad * ang;
+      G.turns.push({ s: G.dist + SPAWN_AHEAD + pat.len + 15, ang: ang, sign: sign, rad: rad });
+      gapUsed = gap + arcLen + 18;
+    }
+    G.nextSpawnAt += pat.len + gapUsed;
   }
 }
 
@@ -232,6 +265,7 @@ function startRun() {
   G.lane = 1; G.laneX = 0; G.y = 0; G.vy = 0; G.grounded = true; G.slide = 0;
   G.obs = []; G.coinsArr = [];
   G.nextSpawnAt = 26; G.newBest = false;
+  G.turns = []; G.lastTurnSign = 0;
   showScreen('play');
   sfx('start');
 }
@@ -318,6 +352,12 @@ function stepSim(dt) {
         o.done = true;
         const h = (G.slide > 0 ? SLIDE_HEIGHT : P_HEIGHT) + G.y;
         if (h > BEAM_Y + 0.05) { crash(); return; }
+      }
+    } else if (o.type === 'gap') {
+      // chasm band [z-w, z] (z = near edge): grounded inside it = fall in
+      if (o.z > -0.25 && o.z - o.w < 0.25) {
+        const near = o.lane === -1 || Math.abs(G.laneX - LANE_X[o.lane]) < 1.05;
+        if (near && G.y < 0.12) { o.done = true; crash(); return; }
       }
     } else {
       const near = Math.abs(G.laneX - LANE_X[o.lane]) < 1.05;
@@ -461,13 +501,101 @@ function pumpMusic() {
   } catch (e) { /* music is best-effort */ }
 }
 
+// ---------- view: winding path (render-only; sim stays path-relative) ----------
+// The track is a polyline sampled every 1m from the run start: the heading
+// turns through queued arcs (G.turns, recorded by spawnDue), position
+// integrates the heading. All gameplay math stays in path-relative coords
+// (obstacle.z); the view converts (path distance, lane offset) -> world x/z
+// for rendering only, so curves never touch the sim or the headless harness.
+const PATH_STEP = 1;
+let pxA = [0], pzA = [0], phA = [0];
+let pathGS = 0, pathGX = 0, pathGZ = 0, pathGH = 0;
+let pathPrevDist = -1;
+let skyGroup = null;
+let ribMesh = null, ribPos = null, ribUv = null, ribGeo = null;
+const RIB_N = 140, RIB_STEP = 1.5, RIB_HALF = 4.2;
+
+function pathReset() {
+  pxA = [0]; pzA = [0]; phA = [0];
+  pathGS = 0; pathGX = 0; pathGZ = 0; pathGH = 0;
+}
+
+function pathExtend(target) {
+  while (pathGS < target) {
+    const tn = G.turns.length ? G.turns[0] : null;
+    if (tn) {
+      const arcEnd = tn.s + tn.rad * tn.ang;
+      if (pathGS >= arcEnd) { G.turns.shift(); continue; }
+      if (pathGS >= tn.s) pathGH += tn.sign / tn.rad;   // dh per 1m step
+    }
+    pathGX += -Math.sin(pathGH);
+    pathGZ += -Math.cos(pathGH);
+    pathGS += PATH_STEP;
+    pxA.push(pathGX); pzA.push(pathGZ); phA.push(pathGH);
+  }
+}
+
+function pathPose(s) {
+  if (s < 0) s = 0;
+  const i = Math.min(pxA.length - 2, Math.max(0, Math.floor(s)));
+  const f = s - i;
+  const h0 = phA[i], h1 = phA[i + 1];
+  return {
+    x: pxA[i] + (pxA[i + 1] - pxA[i]) * f,
+    z: pzA[i] + (pzA[i + 1] - pzA[i]) * f,
+    h: h0 + (h1 - h0) * f,
+  };
+}
+
 // ---------- view (Three.js) ----------
 let renderer = null, scene = null, cam = null;
-let playerGroup = null, legL = null, legR = null, armL = null, armR = null;
+let playerRoot = null, playerTilt = null, headG = null;
+let shoulderL = null, elbowL = null, shoulderR = null, elbowR = null;
+let hipL = null, kneeL = null, hipR = null, kneeR = null;
 const ties = [], pillars = [];
 const viewMeshes = new Map();
 let shared = null;
 let viewT = 0, lastTs = 0, lastFov = 0;
+
+function makeFlameTex() {
+  const cv = document.createElement('canvas');
+  cv.width = 128; cv.height = 64;
+  const cx = cv.getContext('2d');
+  for (let i = 0; i < 26; i++) {
+    const x = Math.random() * 128, y = 18 + Math.random() * 42;
+    const r = 6 + Math.random() * 14;
+    const g = cx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, 'rgba(255,240,150,0.95)');
+    g.addColorStop(0.4, 'rgba(255,140,20,0.75)');
+    g.addColorStop(1, 'rgba(255,60,0,0)');
+    cx.fillStyle = g;
+    cx.beginPath(); cx.arc(x, y, r, 0, Math.PI * 2); cx.fill();
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = THREE.RepeatWrapping;
+  return t;
+}
+
+function makeRibbonTex() {
+  const cv = document.createElement('canvas');
+  cv.width = 512; cv.height = 8;
+  const rc = cv.getContext('2d');
+  rc.fillStyle = '#0a0f1e';
+  rc.fillRect(0, 0, 512, 8);
+  rc.fillStyle = '#1d4468';
+  const lineU = [-3.3, -1.1, 1.1, 3.3];
+  for (let i = 0; i < lineU.length; i++) {
+    const x = Math.round((lineU[i] + RIB_HALF) / (2 * RIB_HALF) * 512);
+    rc.fillRect(x - 2, 0, 4, 8);
+  }
+  rc.fillStyle = '#2a6f77';
+  rc.fillRect(0, 0, 3, 8);
+  rc.fillRect(509, 0, 3, 8);
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = THREE.ClampToEdgeWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
 
 function boot3D() {
   if (typeof THREE === 'undefined') return false;
@@ -488,7 +616,8 @@ function boot3D() {
   dir.position.set(4, 9, 6);
   scene.add(dir);
 
-  // --- night sky: gradient backdrop plane + stars + moon (all fog-exempt) ---
+  // --- night sky: backdrop plane + moon ride the heading; stars are a static dome ---
+  skyGroup = new THREE.Group();
   const skyCv = document.createElement('canvas');
   skyCv.width = 4; skyCv.height = 512;
   const sctx = skyCv.getContext('2d');
@@ -504,7 +633,7 @@ function boot3D() {
     new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(skyCv), fog: false })
   );
   sky.position.set(0, 95, -285);
-  scene.add(sky);
+  skyGroup.add(sky);
 
   const NS = 340, spos = new Float32Array(NS * 3);
   for (let i = 0; i < NS; i++) {
@@ -524,89 +653,144 @@ function boot3D() {
   const moon = new THREE.Mesh(new THREE.CircleGeometry(13, 32),
     new THREE.MeshBasicMaterial({ color: 0xe8f0ff, fog: false }));
   moon.position.set(-80, 90, -240);
-  scene.add(moon);
+  skyGroup.add(moon);
   const halo = new THREE.Mesh(new THREE.CircleGeometry(24, 32),
     new THREE.MeshBasicMaterial({ color: 0x8fb4ff, fog: false, transparent: true, opacity: 0.14 }));
   halo.position.set(-80, 90, -241);
-  scene.add(halo);
+  skyGroup.add(halo);
+  scene.add(skyGroup);
 
-  // ground + lane lines (static; uniform)
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(60, 420),
-    new THREE.MeshLambertMaterial({ color: 0x0a0f1e })
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(0, 0, -150);
-  scene.add(ground);
-  const lmat = new THREE.MeshBasicMaterial({ color: 0x1d4468 });
-  const lanes = [-3.3, -1.1, 1.1, 3.3];
-  for (let i = 0; i < lanes.length; i++) {
-    const line = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.02, 420), lmat);
-    line.position.set(lanes[i], 0.02, -150);
-    scene.add(line);
+  // --- ground ribbon: rebuilt each frame along the winding path (lane lines
+  // baked into the texture; world-anchored UVs so they never slide) ---
+  ribGeo = new THREE.BufferGeometry();
+  ribPos = new Float32Array(RIB_N * 2 * 3);
+  ribUv = new Float32Array(RIB_N * 2 * 2);
+  ribGeo.setAttribute('position', new THREE.BufferAttribute(ribPos, 3).setUsage(THREE.DynamicDrawUsage));
+  ribGeo.setAttribute('uv', new THREE.BufferAttribute(ribUv, 2).setUsage(THREE.DynamicDrawUsage));
+  const ribIdx = new Uint16Array((RIB_N - 1) * 6);
+  for (let i = 0; i < RIB_N - 1; i++) {
+    const a = i * 2;
+    ribIdx[i * 6] = a; ribIdx[i * 6 + 1] = a + 1; ribIdx[i * 6 + 2] = a + 2;
+    ribIdx[i * 6 + 3] = a + 1; ribIdx[i * 6 + 4] = a + 3; ribIdx[i * 6 + 5] = a + 2;
   }
+  ribGeo.setIndex(new THREE.BufferAttribute(ribIdx, 1));
+  ribMesh = new THREE.Mesh(ribGeo, new THREE.MeshLambertMaterial({ map: makeRibbonTex() }));
+  ribMesh.frustumCulled = false;
+  scene.add(ribMesh);
 
-  // recycled cross-ties (speed cue)
+  // recycled cross-ties (speed cue; positioned along the path in render)
   const tmat = new THREE.MeshBasicMaterial({ color: 0x16324f });
   const tieG = new THREE.BoxGeometry(7.4, 0.03, 0.22);
   for (let i = 0; i < 16; i++) {
     const tie = new THREE.Mesh(tieG, tmat);
-    tie.position.set(0, 0.03, -190 + i * 12);
     scene.add(tie);
-    ties.push(tie);
+    ties.push({ s: i * 12, m: tie });
   }
 
-  // recycled side pillars
+  // recycled side pillars (same)
   const pmat = new THREE.MeshLambertMaterial({ color: 0x141c38, emissive: 0x0a0f22 });
   const capM = new THREE.MeshBasicMaterial({ color: 0x2a6f77 });
   const pilG = new THREE.BoxGeometry(0.9, 6, 0.9);
   const capG = new THREE.BoxGeometry(1.0, 0.25, 1.0);
   for (let i = 0; i < 10; i++) {
-    const sides = [-6.2, 6.2];
-    for (let s = 0; s < sides.length; s++) {
+    for (let side = 0; side < 2; side++) {
       const p = new THREE.Mesh(pilG, pmat);
-      p.position.set(sides[s], 3, -235 + i * 26);
-      scene.add(p);
       const cap = new THREE.Mesh(capG, capM);
-      cap.position.set(sides[s], 6.1, -235 + i * 26);
-      scene.add(cap);
-      pillars.push({ p: p, cap: cap });
+      scene.add(p); scene.add(cap);
+      pillars.push({ s: i * 26, side: side === 0 ? -1 : 1, p: p, cap: cap });
     }
   }
 
-  // player: low-poly runner
-  playerGroup = new THREE.Group();
-  const bodyM = new THREE.MeshLambertMaterial({ color: 0x7df9ff, emissive: 0x11444a });
-  const headM = new THREE.MeshLambertMaterial({ color: 0xaefcff, emissive: 0x224a4e });
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.75, 0.32), bodyM);
-  torso.position.y = 1.05;
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), headM);
-  head.position.y = 1.66;
-  armL = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.58, 0.13), bodyM);
-  armL.position.set(-0.37, 1.08, 0);
-  armR = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.58, 0.13), bodyM);
-  armR.position.set(0.37, 1.08, 0);
-  legL = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.62, 0.17), bodyM);
-  legL.position.set(-0.15, 0.33, 0);
-  legR = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.62, 0.17), bodyM);
-  legR.position.set(0.15, 0.33, 0);
-  playerGroup.add(torso); playerGroup.add(head);
-  playerGroup.add(armL); playerGroup.add(armR);
-  playerGroup.add(legL); playerGroup.add(legR);
-  scene.add(playerGroup);
+  // player: stylized humanoid runner (smooth-shaded primitives, neon palette)
+  playerRoot = new THREE.Group();
+  playerTilt = new THREE.Group();
+  playerRoot.add(playerTilt);
+  const skinM = new THREE.MeshLambertMaterial({ color: 0xffd2a8, emissive: 0x241206 });
+  const shirtM = new THREE.MeshLambertMaterial({ color: 0x7df9ff, emissive: 0x11444a });
+  const pantsM = new THREE.MeshLambertMaterial({ color: 0x24365e, emissive: 0x0a1226 });
+  const hairM = new THREE.MeshLambertMaterial({ color: 0x181828, emissive: 0x08080f });
+  const shoeM = new THREE.MeshLambertMaterial({ color: 0xeafcff, emissive: 0x223338 });
+  const eyeM = new THREE.MeshBasicMaterial({ color: 0x101018 });
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 12), shirtM);
+  torso.scale.set(1.05, 1.5, 0.78);
+  torso.position.y = 1.24;
+  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), pantsM);
+  pelvis.scale.set(1.1, 0.75, 0.85);
+  pelvis.position.y = 0.94;
+  playerTilt.add(torso); playerTilt.add(pelvis);
+  headG = new THREE.Group();
+  headG.position.y = 1.66;
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.155, 14, 12), skinM);
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.168, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), hairM);
+  hair.position.y = 0.012;
+  hair.rotation.x = -0.3;
+  const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.05, 0.02), eyeM);
+  eyeL.position.set(-0.055, 0.02, -0.145);
+  const eyeR = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.05, 0.02), eyeM);
+  eyeR.position.set(0.055, 0.02, -0.145);
+  headG.add(skull); headG.add(hair); headG.add(eyeL); headG.add(eyeR);
+  playerTilt.add(headG);
+  function makeArm(side) {
+    const sh = new THREE.Group();
+    sh.position.set(0.3 * side, 1.5, 0);
+    const up = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 0.3, 8), shirtM);
+    up.position.y = -0.15;
+    const el = new THREE.Group();
+    el.position.y = -0.3;
+    const fo = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.042, 0.26, 8), skinM);
+    fo.position.y = -0.13;
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), skinM);
+    hand.position.y = -0.28;
+    el.add(fo); el.add(hand);
+    sh.add(up); sh.add(el);
+    playerTilt.add(sh);
+    return [sh, el];
+  }
+  function makeLeg(side) {
+    const hp = new THREE.Group();
+    hp.position.set(0.12 * side, 0.9, 0);
+    const th = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.062, 0.4, 8), pantsM);
+    th.position.y = -0.2;
+    const kn = new THREE.Group();
+    kn.position.y = -0.4;
+    const ca = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.05, 0.38, 8), pantsM);
+    ca.position.y = -0.19;
+    const ft = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.07, 0.24), shoeM);
+    ft.position.set(0, -0.42, -0.05);
+    kn.add(ca); kn.add(ft);
+    hp.add(th); hp.add(kn);
+    playerTilt.add(hp);
+    return [hp, kn];
+  }
+  const aL = makeArm(-1), aR = makeArm(1);
+  shoulderL = aL[0]; elbowL = aL[1]; shoulderR = aR[0]; elbowR = aR[1];
+  const lL = makeLeg(-1), lR = makeLeg(1);
+  hipL = lL[0]; kneeL = lL[1]; hipR = lR[0]; kneeR = lR[1];
+  scene.add(playerRoot);
 
   // shared obstacle assets (created once, reused; nothing to dispose per instance)
   const coinG = new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14);
   coinG.rotateX(Math.PI / 2);
+  const flameTex = makeFlameTex();
+  const gapPitG = new THREE.PlaneGeometry(1, 1);
+  gapPitG.rotateX(-Math.PI / 2);
   shared = {
     hurdleG: new THREE.BoxGeometry(1.9, HURDLE_H, 0.4),
     hurdleM: new THREE.MeshLambertMaterial({ color: 0xff4d6d, emissive: 0x4a0f1e }),
     wallG: new THREE.BoxGeometry(1.9, WALL_H, 0.5),
     wallM: new THREE.MeshLambertMaterial({ color: 0xff9f1c, emissive: 0x4a2a00 }),
-    beamG: new THREE.BoxGeometry(7.6, 0.45, 0.45),
-    beamM: new THREE.MeshLambertMaterial({ color: 0xb388ff, emissive: 0x2a1155 }),
-    beamLegG: new THREE.BoxGeometry(0.24, BEAM_Y, 0.24),
-    beamLegM: new THREE.MeshLambertMaterial({ color: 0x3a2a66 }),
+    beamLegG: new THREE.BoxGeometry(0.24, BEAM_Y + 0.9, 0.24),
+    beamLegM: new THREE.MeshLambertMaterial({ color: 0x2a2440 }),
+    flameG: new THREE.PlaneGeometry(7.6, 1.05),
+    flameM: new THREE.MeshBasicMaterial({
+      map: flameTex, transparent: true, blending: THREE.AdditiveBlending,
+      depthWrite: false, side: THREE.DoubleSide,
+    }),
+    flameTex: flameTex,
+    gapPitG: gapPitG,
+    gapPitM: new THREE.MeshBasicMaterial({ color: 0x000000 }),
+    gapEdgeG: new THREE.BoxGeometry(1, 0.07, 0.16),
+    gapEdgeM: new THREE.MeshBasicMaterial({ color: 0x19e3ff }),
     coinG: coinG,
     coinM: new THREE.MeshLambertMaterial({ color: 0xffd700, emissive: 0x6a5200 }),
   };
@@ -623,105 +807,199 @@ function onResize() {
   cam.updateProjectionMatrix();
 }
 
-function makeMesh(kind, lane, z, y) {
+function makeMesh(kind, lane, y, w) {
   let m;
   if (kind === 'hurdle') {
     m = new THREE.Mesh(shared.hurdleG, shared.hurdleM);
-    m.position.set(LANE_X[lane], HURDLE_H / 2, z);
+    m.position.y = HURDLE_H / 2;
   } else if (kind === 'wall') {
     m = new THREE.Mesh(shared.wallG, shared.wallM);
-    m.position.set(LANE_X[lane], WALL_H / 2, z);
+    m.position.y = WALL_H / 2;
   } else if (kind === 'beam') {
+    // FIRE barrier: slide-under collision unchanged; solid bar -> animated flames
     m = new THREE.Group();
-    const bar = new THREE.Mesh(shared.beamG, shared.beamM);
-    bar.position.y = BEAM_Y + 0.225;
-    m.add(bar);
     const sides = [-3.6, 3.6];
     for (let i = 0; i < sides.length; i++) {
       const leg = new THREE.Mesh(shared.beamLegG, shared.beamLegM);
-      leg.position.set(sides[i], BEAM_Y / 2, 0);
+      leg.position.set(sides[i], (BEAM_Y + 0.9) / 2, 0);
       m.add(leg);
     }
-    m.position.set(0, 0, z);
+    for (let i = 0; i < 3; i++) {
+      const fl = new THREE.Mesh(shared.flameG, shared.flameM);
+      fl.position.y = BEAM_Y + 0.5;
+      fl.rotation.y = i * Math.PI / 3;
+      m.add(fl);
+    }
+  } else if (kind === 'gap') {
+    // chasm: dark pit + glowing edges; group origin = NEAR edge, deeper = local -Z
+    m = new THREE.Group();
+    const wv = w || 2;
+    const pw = lane >= 0 ? 2.35 : 8.5;
+    const pit = new THREE.Mesh(shared.gapPitG, shared.gapPitM);
+    pit.scale.set(pw, wv + 0.5, 1);
+    pit.position.set(0, 0.02, -wv / 2);
+    m.add(pit);
+    const eN = new THREE.Mesh(shared.gapEdgeG, shared.gapEdgeM);
+    eN.scale.x = pw + 0.3;
+    eN.position.set(0, 0.06, 0.18);
+    const eF = new THREE.Mesh(shared.gapEdgeG, shared.gapEdgeM);
+    eF.scale.x = pw + 0.3;
+    eF.position.set(0, 0.06, -wv - 0.18);
+    m.add(eN); m.add(eF);
   } else if (kind === 'coin') {
     m = new THREE.Mesh(shared.coinG, shared.coinM);
-    m.position.set(LANE_X[lane], y, z);
+    m.position.y = y;
   }
   if (m) scene.add(m);
   return m || null;
 }
 
+function updateRibbon() {
+  const s0 = Math.floor((G.dist - 30) / RIB_STEP) * RIB_STEP;
+  const n = Math.min(RIB_N, Math.floor(155 / RIB_STEP) + 2);
+  for (let i = 0; i < n; i++) {
+    const s = s0 + i * RIB_STEP;
+    const p = pathPose(s);
+    const cx = Math.cos(p.h) * RIB_HALF, cz = -Math.sin(p.h) * RIB_HALF;
+    ribPos[i * 6] = p.x - cx; ribPos[i * 6 + 1] = 0; ribPos[i * 6 + 2] = p.z - cz;
+    ribPos[i * 6 + 3] = p.x + cx; ribPos[i * 6 + 4] = 0; ribPos[i * 6 + 5] = p.z + cz;
+    ribUv[i * 4] = 0; ribUv[i * 4 + 1] = s / 6;
+    ribUv[i * 4 + 2] = 1; ribUv[i * 4 + 3] = s / 6;
+  }
+  ribGeo.attributes.position.needsUpdate = true;
+  ribGeo.attributes.uv.needsUpdate = true;
+  ribGeo.setDrawRange(0, (n - 1) * 6);
+}
+
 function render(dt) {
   if (!renderer) return;
+  // path follows the run (reset on new run)
+  if (G.dist < pathPrevDist) pathReset();
+  pathPrevDist = G.dist;
+  pathExtend(G.dist + 140);
+  updateRibbon();
+  if (skyGroup) skyGroup.rotation.y = pathPose(G.dist).h;
+
   const live = new Set();
   for (let i = 0; i < G.obs.length; i++) {
     const o = G.obs[i];
     live.add(o);
     let m = viewMeshes.get(o);
-    if (!m) { m = makeMesh(o.type, o.lane, o.z, 0); if (m) viewMeshes.set(o, m); }
-    if (m) m.position.z = o.z;
+    if (!m) { m = makeMesh(o.type, o.lane, 0, o.w || 0); if (m) viewMeshes.set(o, m); }
+    if (m) {
+      const lat = o.lane < 0 ? 0 : LANE_X[o.lane];
+      const p = pathPose(G.dist + o.z);
+      m.position.x = p.x + Math.cos(p.h) * lat;
+      m.position.z = p.z - Math.sin(p.h) * lat;
+      m.rotation.y = p.h;
+    }
   }
   for (let i = 0; i < G.coinsArr.length; i++) {
     const c = G.coinsArr[i];
     live.add(c);
     let m = viewMeshes.get(c);
-    if (!m) { m = makeMesh('coin', c.lane, c.z, c.y); if (m) viewMeshes.set(c, m); }
-    if (m) { m.position.z = c.z; m.rotation.y = G.t * 4; }
+    if (!m) { m = makeMesh('coin', c.lane, c.y, 0); if (m) viewMeshes.set(c, m); }
+    if (m) {
+      const p = pathPose(G.dist + c.z);
+      m.position.x = p.x + Math.cos(p.h) * LANE_X[c.lane];
+      m.position.z = p.z - Math.sin(p.h) * LANE_X[c.lane];
+      m.rotation.y = p.h + G.t * 4;
+    }
   }
   for (const entry of viewMeshes) {
     if (!live.has(entry[0])) { scene.remove(entry[1]); viewMeshes.delete(entry[0]); }
   }
 
+  // flame animation (shared material: all barriers flow + flicker together)
+  if (shared && shared.flameTex) {
+    shared.flameTex.offset.x = viewT * 0.5;
+    shared.flameM.opacity = 0.72 + 0.28 * Math.sin(viewT * 17);
+  }
+
   // player pose
-  if (playerGroup) {
-    playerGroup.position.x = G.laneX;
+  if (playerRoot) {
+    const pp = pathPose(G.dist);
+    playerRoot.position.set(pp.x + Math.cos(pp.h) * G.laneX, 0, pp.z - Math.sin(pp.h) * G.laneX);
+    playerRoot.rotation.y = pp.h;
+    const ph = G.dist * 1.7;
     if (G.slide > 0) {
-      playerGroup.position.y = 0;
-      playerGroup.rotation.x = 1.05;   // lean BACK while sliding (feet-first), not forward
+      // feet-first slide: body reclined BACK, legs reaching, arms trailing
+      playerTilt.rotation.x = 1.05;
+      playerTilt.position.y = 0;
+      hipL.rotation.x = -0.35; hipR.rotation.x = -0.15;
+      kneeL.rotation.x = -0.3; kneeR.rotation.x = -0.15;
+      shoulderL.rotation.x = -0.7; shoulderR.rotation.x = -0.5;
+      elbowL.rotation.x = -0.4; elbowR.rotation.x = -0.3;
+      headG.rotation.x = -0.5;
     } else if (!G.grounded) {
-      playerGroup.position.y = G.y;
-      playerGroup.rotation.x = -0.28;
-      legL.rotation.x = 0.55; legR.rotation.x = -0.35;
-      armL.rotation.x = -0.6; armR.rotation.x = 0.6;
+      // jump tuck
+      playerTilt.rotation.x = -0.3;
+      playerTilt.position.y = G.y;
+      hipL.rotation.x = 0.75; hipR.rotation.x = -0.25;
+      kneeL.rotation.x = -1.25; kneeR.rotation.x = -0.65;
+      shoulderL.rotation.x = -0.95; shoulderR.rotation.x = 0.55;
+      elbowL.rotation.x = -0.55; elbowR.rotation.x = -0.35;
+      headG.rotation.x = 0.15;
+    } else if (G.state === 'title') {
+      playerTilt.rotation.x = -0.05;
+      playerTilt.position.y = Math.sin(viewT * 2) * 0.03;
+      hipL.rotation.x = 0; hipR.rotation.x = 0;
+      kneeL.rotation.x = -0.1; kneeR.rotation.x = -0.1;
+      shoulderL.rotation.x = Math.sin(viewT * 2) * 0.15;
+      shoulderR.rotation.x = -Math.sin(viewT * 2) * 0.15;
+      elbowL.rotation.x = -0.25; elbowR.rotation.x = -0.25;
+      headG.rotation.x = 0;
     } else {
-      playerGroup.rotation.x = 0;
-      if (G.state === 'title') {
-        playerGroup.position.y = Math.sin(viewT * 2) * 0.05;
-        legL.rotation.x = 0; legR.rotation.x = 0;
-        armL.rotation.x = Math.sin(viewT * 2) * 0.15; armR.rotation.x = -Math.sin(viewT * 2) * 0.15;
-      } else {
-        playerGroup.position.y = G.y;
-        const ph = G.dist * 1.7;
-        legL.rotation.x = Math.sin(ph) * 0.95;
-        legR.rotation.x = -Math.sin(ph) * 0.95;
-        armL.rotation.x = -Math.sin(ph) * 0.8;
-        armR.rotation.x = Math.sin(ph) * 0.8;
-      }
+      // run cycle: hips swing, knees fold on recovery, arms counter-swing
+      playerTilt.rotation.x = -0.1 - (G.speed - START_SPEED) * 0.004;
+      playerTilt.position.y = Math.abs(Math.sin(ph)) * 0.045;
+      hipL.rotation.x = Math.sin(ph) * 0.95;
+      hipR.rotation.x = -Math.sin(ph) * 0.95;
+      kneeL.rotation.x = -(0.25 + 0.95 * Math.max(0, Math.sin(ph + 1.9)));
+      kneeR.rotation.x = -(0.25 + 0.95 * Math.max(0, Math.sin(ph + 1.9 + Math.PI)));
+      shoulderL.rotation.x = -Math.sin(ph) * 0.8;
+      shoulderR.rotation.x = Math.sin(ph) * 0.8;
+      elbowL.rotation.x = -(0.35 + 0.3 * Math.max(0, -Math.sin(ph)));
+      elbowR.rotation.x = -(0.35 + 0.3 * Math.max(0, Math.sin(ph)));
+      headG.rotation.x = 0.1;
     }
   }
 
-  // camera
+  // camera rides the winding path (looks 10m ahead -> view swings through corners)
   const fov = 68 + (G.speed - START_SPEED) * 0.45;
   if (Math.abs(fov - lastFov) > 0.2) { cam.fov = fov; cam.updateProjectionMatrix(); lastFov = fov; }
   if (G.state === 'title') {
-    cam.position.set(Math.sin(viewT * 0.4) * 1.6, 2.6 + Math.sin(viewT * 0.7) * 0.2, 6.4);
-    cam.lookAt(0, 1.2, -6);
+    const bp = pathPose(G.dist);
+    cam.position.set(bp.x + Math.sin(viewT * 0.4) * 1.6, 2.6 + Math.sin(viewT * 0.7) * 0.2, bp.z + Math.cos(viewT * 0.4) * 1.6 + 4.8);
+    cam.lookAt(bp.x, 1.2, bp.z - 6);
   } else {
-    cam.position.set(G.laneX * 0.55, 3.05 + G.y * 0.4, 5.8);
-    cam.lookAt(G.laneX * 0.8, 1.15 + G.y * 0.55, -10);
+    const pv = pathPose(G.dist);
+    const la = pathPose(G.dist + 10);
+    cam.position.set(pv.x + Math.cos(pv.h) * G.laneX * 0.55, 3.05 + G.y * 0.4, pv.z - Math.sin(pv.h) * G.laneX * 0.55);
+    cam.lookAt(la.x + Math.cos(la.h) * G.laneX * 0.8, 1.15 + G.y * 0.55, la.z - Math.sin(la.h) * G.laneX * 0.8);
   }
 
-  // decorative scroll (play only; freezes on pause/over)
+  // decorative scroll along the path (play only; freezes on pause/over)
   if (G.state === 'play') {
     const mv = G.speed * dt;
     for (let i = 0; i < ties.length; i++) {
-      ties[i].position.z += mv;
-      if (ties[i].position.z > 12) ties[i].position.z -= 192;
+      const tr = ties[i];
+      tr.s += mv;
+      if (tr.s > G.dist + 12) tr.s -= 192;
+      const p = pathPose(tr.s);
+      tr.m.position.set(p.x, 0.03, p.z);
+      tr.m.rotation.y = p.h;
     }
     for (let i = 0; i < pillars.length; i++) {
-      pillars[i].p.position.z += mv;
-      pillars[i].cap.position.z += mv;
-      if (pillars[i].p.position.z > 15) { pillars[i].p.position.z -= 260; pillars[i].cap.position.z -= 260; }
+      const pr = pillars[i];
+      pr.s += mv;
+      if (pr.s > G.dist + 15) pr.s -= 260;
+      const p = pathPose(pr.s);
+      const cx = Math.cos(p.h) * 6.2 * pr.side, cz = -Math.sin(p.h) * 6.2 * pr.side;
+      pr.p.position.set(p.x + cx, 3, p.z + cz);
+      pr.cap.position.set(p.x + cx, 6.1, p.z + cz);
+      pr.p.rotation.y = p.h;
+      pr.cap.rotation.y = p.h;
     }
   }
 

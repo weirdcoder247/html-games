@@ -22,6 +22,13 @@ if (parts.length < 2) {
 }
 const gameSrc = parts[1].split('/*__GAME_END__*/')[0];
 
+// S9: seeded bot survives 90s of procedural spawns (5 seeds)
+// SIM_SEEDS env (comma-separated) overrides the seed list for stress sweeps;
+// the official gate is unchanged when the env is absent. (Computed Node-side:
+// the vm sandbox has no `process`.)
+const seedList = process.env.SIM_SEEDS
+  ? process.env.SIM_SEEDS.split(',').filter(Boolean).map(Number)   // filter(Boolean): BSD seq emits a trailing comma
+  : [42, 7, 2026, 1234, 99];
 const driverSrc = `
 // ---- harness driver (shares scope with the game script) ----
 let hFail = 0, hPass = 0;
@@ -119,8 +126,36 @@ hAssert(G.dist === d0, 'S8b distance frozen while paused');
 primaryAction();
 hAssert(G.state === 'play', 'S8c tap resumes from pause');
 
-// S9: seeded bot survives 90s of procedural spawns (5 seeds)
-const seeds = [42, 7, 2026, 1234, 99];
+// S11: gap chasms — kill grounded runner, clear with timed jump, lane pits
+startRun();
+G.obs.push({ type: 'gap', lane: -1, z: -20, w: 2.4, done: false });
+hStep(4);
+hAssert(G.state === 'over', 'S11a gap without jump = game over');
+startRun();
+const gp = { type: 'gap', lane: -1, z: -20, w: 2.4, done: false };
+G.obs.push(gp);
+guard = 0;
+while (G.state === 'play' && gp.z < 1 && guard++ < 600) {
+  const v = G.speed, e = -gp.z;
+  const hi = Math.min(0.40 * v, 0.694 * v - gp.w - 0.4);
+  const lo = Math.max(0.05 * v, 0.25 + 0.02 * v);
+  if (G.grounded && e <= hi && e >= lo) inputJump();
+  stepSim(1 / 60);
+}
+hStep(2);
+hAssert(G.state === 'play', 'S11b gap cleared with timed jump');
+startRun();
+G.obs.push({ type: 'gap', lane: 1, z: -20, w: 2.4, done: false });
+inputLane(-1);
+hStep(4);
+hAssert(G.state === 'play', 'S11c lane pit dodged by lane change');
+startRun();
+G.obs.push({ type: 'gap', lane: 1, z: -20, w: 2.4, done: false });
+hStep(4);
+hAssert(G.state === 'over', 'S11d lane pit in-lane = game over');
+
+// S9: seeded bot survives 90s of procedural spawns
+const seeds = ${JSON.stringify(seedList)};
 for (let si = 0; si < seeds.length; si++) {
   G.rng = lcg(seeds[si]);
   startRun();
@@ -176,7 +211,7 @@ function botThink() {
   for (let i = 0; i < G.obs.length; i++) {
     const o = G.obs[i];
     if (o.done || o.type === 'beam' || o.z < -60 || o.z > 0.5) continue;
-    const phys = Math.abs(G.laneX - LANE_X[o.lane]) < 1.05;
+    const phys = o.lane === -1 || Math.abs(G.laneX - LANE_X[o.lane]) < 1.05;
     if (!phys && o.lane !== G.lane) continue;
     if (!threat || o.z > threat.z) threat = o;
   }
@@ -238,6 +273,25 @@ function botThink() {
     else if (target === G.lane) G.__act = 'stay(wall)@' + z.toFixed(1);
     // target === G.lane: already committed — let laneX catch up instead of
     // re-issuing a direction (which would oscillate back into the wall)
+    return;
+  }
+  if (threat.type === 'gap') {
+    // Chasm / lane pit: jump with a physics-derived takeoff window. The arc
+    // stays above the 0.12m fall threshold between tUp and tDown; the gap band
+    // (plus 0.25m collision tolerance) must fit inside that arc:
+    //   takeoff distance e (m to near edge) <= 0.694v - w - 0.4   (clear far edge)
+    //   e >= 0.25 + 0.02v                                          (leave ground in time)
+    // The 0.40v cap keeps the jump from drifting late; margins cover frame
+    // discretization. Gaps never co-spawn with beams (min separation 18m > the
+    // window max), so the beam-slide rule can never conflict with this.
+    const v = G.speed;
+    const w = threat.w || 2;
+    const e = -z;                                   // meters to the near edge
+    const hi = Math.min(0.40 * v, 0.694 * v - w - 0.4);
+    const lo = Math.max(0.05 * v, 0.25 + 0.02 * v);
+    if (G.grounded && e <= hi && e >= lo) { inputJump(); G.__act = 'gapJump@' + z.toFixed(1); }
+    else if (!G.grounded) G.__act = 'gapAir@' + z.toFixed(1);
+    else G.__act = 'gapWait@' + z.toFixed(1);
     return;
   }
   if (threat.type === 'hurdle') {

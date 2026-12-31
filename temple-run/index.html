@@ -511,7 +511,7 @@ const PATH_STEP = 1;
 let pxA = [0], pzA = [0], phA = [0];
 let pathGS = 0, pathGX = 0, pathGZ = 0, pathGH = 0;
 let pathPrevDist = -1;
-let skyGroup = null;
+let skyGroup = null, starDome = null;
 let ribMesh = null, ribPos = null, ribUv = null, ribGeo = null;
 const RIB_N = 140, RIB_STEP = 1.5, RIB_HALF = 4.2;
 
@@ -645,10 +645,11 @@ function boot3D() {
   }
   const starG = new THREE.BufferGeometry();
   starG.setAttribute('position', new THREE.BufferAttribute(spos, 3));
-  scene.add(new THREE.Points(starG, new THREE.PointsMaterial({
+  starDome = new THREE.Points(starG, new THREE.PointsMaterial({
     color: 0xbfd0ff, size: 1.6, sizeAttenuation: false, fog: false,
     transparent: true, opacity: 0.85,
-  })));
+  }));
+  scene.add(starDome);
 
   const moon = new THREE.Mesh(new THREE.CircleGeometry(13, 32),
     new THREE.MeshBasicMaterial({ color: 0xe8f0ff, fog: false }));
@@ -674,6 +675,11 @@ function boot3D() {
     ribIdx[i * 6 + 3] = a + 1; ribIdx[i * 6 + 4] = a + 3; ribIdx[i * 6 + 5] = a + 2;
   }
   ribGeo.setIndex(new THREE.BufferAttribute(ribIdx, 1));
+  // flat ribbon => constant up-normals; WITHOUT a normal attribute the
+  // Lambert shader gets (0,0,0) and the whole road renders pure black
+  const ribNrm = new Float32Array(RIB_N * 2 * 3);
+  for (let i = 0; i < ribNrm.length; i += 3) ribNrm[i + 1] = 1;
+  ribGeo.setAttribute('normal', new THREE.BufferAttribute(ribNrm, 3));
   ribMesh = new THREE.Mesh(ribGeo, new THREE.MeshLambertMaterial({ map: makeRibbonTex() }));
   ribMesh.frustumCulled = false;
   scene.add(ribMesh);
@@ -684,7 +690,7 @@ function boot3D() {
   for (let i = 0; i < 16; i++) {
     const tie = new THREE.Mesh(tieG, tmat);
     scene.add(tie);
-    ties.push({ s: i * 12, m: tie });
+    ties.push({ s: i * 12 - 12, m: tie });
   }
 
   // recycled side pillars (same)
@@ -697,7 +703,7 @@ function boot3D() {
       const p = new THREE.Mesh(pilG, pmat);
       const cap = new THREE.Mesh(capG, capM);
       scene.add(p); scene.add(cap);
-      pillars.push({ s: i * 26, side: side === 0 ? -1 : 1, p: p, cap: cap });
+      pillars.push({ s: i * 26 - 15, side: side === 0 ? -1 : 1, p: p, cap: cap });
     }
   }
 
@@ -876,9 +882,15 @@ function render(dt) {
   // path follows the run (reset on new run)
   if (G.dist < pathPrevDist) pathReset();
   pathPrevDist = G.dist;
-  pathExtend(G.dist + 140);
+  pathExtend(G.dist + 260);   // horizon covers the decor windows (ties +180, pillars +245)
   updateRibbon();
-  if (skyGroup) skyGroup.rotation.y = pathPose(G.dist).h;
+  if (skyGroup) {
+    skyGroup.rotation.y = pathPose(G.dist).h;
+    // the path moves the player far from the world origin now: sky + stars
+    // must re-center on the camera or they end up behind it (black sky)
+    skyGroup.position.set(cam.position.x, 0, cam.position.z);
+    starDome.position.set(cam.position.x, 0, cam.position.z);
+  }
 
   const live = new Set();
   for (let i = 0; i < G.obs.length; i++) {
@@ -888,7 +900,7 @@ function render(dt) {
     if (!m) { m = makeMesh(o.type, o.lane, 0, o.w || 0); if (m) viewMeshes.set(o, m); }
     if (m) {
       const lat = o.lane < 0 ? 0 : LANE_X[o.lane];
-      const p = pathPose(G.dist + o.z);
+      const p = pathPose(G.dist - o.z);
       m.position.x = p.x + Math.cos(p.h) * lat;
       m.position.z = p.z - Math.sin(p.h) * lat;
       m.rotation.y = p.h;
@@ -900,7 +912,7 @@ function render(dt) {
     let m = viewMeshes.get(c);
     if (!m) { m = makeMesh('coin', c.lane, c.y, 0); if (m) viewMeshes.set(c, m); }
     if (m) {
-      const p = pathPose(G.dist + c.z);
+      const p = pathPose(G.dist - c.z);
       m.position.x = p.x + Math.cos(p.h) * LANE_X[c.lane];
       m.position.z = p.z - Math.sin(p.h) * LANE_X[c.lane];
       m.rotation.y = p.h + G.t * 4;
@@ -973,7 +985,7 @@ function render(dt) {
     cam.position.set(bp.x + Math.sin(viewT * 0.4) * 1.6, 2.6 + Math.sin(viewT * 0.7) * 0.2, bp.z + Math.cos(viewT * 0.4) * 1.6 + 4.8);
     cam.lookAt(bp.x, 1.2, bp.z - 6);
   } else {
-    const pv = pathPose(G.dist);
+    const pv = pathPose(Math.max(0, G.dist - 5.8));   // camera rides 5.8m BEHIND the runner
     const la = pathPose(G.dist + 10);
     cam.position.set(pv.x + Math.cos(pv.h) * G.laneX * 0.55, 3.05 + G.y * 0.4, pv.z - Math.sin(pv.h) * G.laneX * 0.55);
     cam.lookAt(la.x + Math.cos(la.h) * G.laneX * 0.8, 1.15 + G.y * 0.55, la.z - Math.sin(la.h) * G.laneX * 0.8);
@@ -981,19 +993,16 @@ function render(dt) {
 
   // decorative scroll along the path (play only; freezes on pause/over)
   if (G.state === 'play') {
-    const mv = G.speed * dt;
     for (let i = 0; i < ties.length; i++) {
       const tr = ties[i];
-      tr.s += mv;
-      if (tr.s > G.dist + 12) tr.s -= 192;
+      if (tr.s < G.dist - 12) tr.s += 192;   // static in world; recycle once behind
       const p = pathPose(tr.s);
       tr.m.position.set(p.x, 0.03, p.z);
       tr.m.rotation.y = p.h;
     }
     for (let i = 0; i < pillars.length; i++) {
       const pr = pillars[i];
-      pr.s += mv;
-      if (pr.s > G.dist + 15) pr.s -= 260;
+      if (pr.s < G.dist - 15) pr.s += 260;
       const p = pathPose(pr.s);
       const cx = Math.cos(p.h) * 6.2 * pr.side, cz = -Math.sin(p.h) * 6.2 * pr.side;
       pr.p.position.set(p.x + cx, 3, p.z + cz);

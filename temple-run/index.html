@@ -521,7 +521,7 @@ const PATH_STEP = 1;
 let pxA = [0], pzA = [0], phA = [0];
 let pathGS = 0, pathGX = 0, pathGZ = 0, pathGH = 0;
 let pathPrevDist = -1;
-let skyGroup = null, starDome = null;
+let skyGroup = null, starDome = null, moonG = null;
 let ribMesh = null, ribPos = null, ribUv = null, ribGeo = null;
 const RIB_N = 140, RIB_STEP = 1.5, RIB_HALF = 4.2;
 
@@ -664,12 +664,14 @@ function boot3D() {
   const moon = new THREE.Mesh(new THREE.CircleGeometry(13, 32),
     new THREE.MeshBasicMaterial({ color: 0xe8f0ff, fog: false }));
   moon.position.set(-80, 90, -240);
-  skyGroup.add(moon);
   const halo = new THREE.Mesh(new THREE.CircleGeometry(24, 32),
     new THREE.MeshBasicMaterial({ color: 0x8fb4ff, fog: false, transparent: true, opacity: 0.14 }));
   halo.position.set(-80, 90, -241);
-  skyGroup.add(halo);
-  scene.add(skyGroup);
+  // moon stays stationary in the world (does NOT rotate with the path heading);
+  // it only re-centers on the camera like the sky
+  moonG = new THREE.Group();
+  moonG.add(moon); moonG.add(halo);
+  scene.add(skyGroup); scene.add(moonG);
 
   // --- ground ribbon: rebuilt each frame along the winding path (lane lines
   // baked into the texture; world-anchored UVs so they never slide) ---
@@ -910,6 +912,7 @@ function render(dt) {
     // must re-center on the camera or they end up behind it (black sky)
     skyGroup.position.set(cam.position.x, 0, cam.position.z);
     starDome.position.set(cam.position.x, 0, cam.position.z);
+    moonG.position.set(cam.position.x, 0, cam.position.z);   // no rotation: stationary
   }
 
   const live = new Set();
@@ -944,8 +947,8 @@ function render(dt) {
 
   // flame animation: opposed jet flow + shared flicker
   if (shared) {
-    shared.flameTexL.offset.x = viewT * 0.55;
-    shared.flameTexR.offset.x = 0.5 - viewT * 0.55;
+    shared.flameTexL.offset.x = -viewT * 0.55;   // jets flow post->center
+    shared.flameTexR.offset.x = 0.5 + viewT * 0.55;
     const fo = 0.72 + 0.28 * Math.sin(viewT * 17);
     shared.jetL.opacity = fo;
     shared.jetR.opacity = fo;
@@ -959,14 +962,15 @@ function render(dt) {
     playerRoot.rotation.y = pp.h;
     const ph = G.dist * 1.7;
     if (G.slide > 0) {
-      // feet-first slide: body reclined BACK, legs extended, arms trailing
-      playerTilt.rotation.x = 1.12;
+      // baseball slide: reclined back, one leg extended, arms out for balance
+      playerTilt.rotation.x = 1.22;
       playerTilt.position.y = 0;
-      hipL.rotation.x = -1.05; hipR.rotation.x = -0.85;
-      kneeL.rotation.x = -0.25; kneeR.rotation.x = -0.15;
-      shoulderL.rotation.x = -0.85; shoulderR.rotation.x = -0.75;
-      elbowL.rotation.x = -0.2; elbowR.rotation.x = -0.15;
-      headG.rotation.x = -0.75;
+      hipR.rotation.x = -1.4; kneeR.rotation.x = -0.05;
+      hipL.rotation.x = -0.45; kneeL.rotation.x = -1.35;
+      shoulderL.rotation.x = -0.5; shoulderR.rotation.x = -0.5;
+      shoulderL.rotation.z = -0.85; shoulderR.rotation.z = 0.85;
+      elbowL.rotation.x = -0.3; elbowR.rotation.x = -0.3;
+      headG.rotation.x = -0.85;
     } else if (!G.grounded) {
       // jump tuck
       playerTilt.rotation.x = -0.3;
@@ -974,6 +978,7 @@ function render(dt) {
       hipL.rotation.x = 0.75; hipR.rotation.x = -0.25;
       kneeL.rotation.x = -1.25; kneeR.rotation.x = -0.65;
       shoulderL.rotation.x = -0.95; shoulderR.rotation.x = 0.55;
+      shoulderL.rotation.z = 0; shoulderR.rotation.z = 0;
       elbowL.rotation.x = -0.55; elbowR.rotation.x = -0.35;
       headG.rotation.x = 0.15;
     } else if (G.state === 'title') {
@@ -983,6 +988,7 @@ function render(dt) {
       kneeL.rotation.x = -0.1; kneeR.rotation.x = -0.1;
       shoulderL.rotation.x = Math.sin(viewT * 2) * 0.15;
       shoulderR.rotation.x = -Math.sin(viewT * 2) * 0.15;
+      shoulderL.rotation.z = 0; shoulderR.rotation.z = 0;
       elbowL.rotation.x = -0.25; elbowR.rotation.x = -0.25;
       headG.rotation.x = 0;
     } else {
@@ -995,6 +1001,7 @@ function render(dt) {
       kneeR.rotation.x = -(0.25 + 0.95 * Math.max(0, Math.sin(ph + 1.9 + Math.PI)));
       shoulderL.rotation.x = -Math.sin(ph) * 0.8;
       shoulderR.rotation.x = Math.sin(ph) * 0.8;
+      shoulderL.rotation.z = 0; shoulderR.rotation.z = 0;
       elbowL.rotation.x = -(0.35 + 0.3 * Math.max(0, -Math.sin(ph)));
       elbowR.rotation.x = -(0.35 + 0.3 * Math.max(0, Math.sin(ph)));
       headG.rotation.x = 0.1;

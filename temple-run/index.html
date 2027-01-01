@@ -727,36 +727,38 @@ function boot3D() {
   const hairM = new THREE.MeshLambertMaterial({ color: 0x181828, emissive: 0x08080f });
   const shoeM = new THREE.MeshLambertMaterial({ color: 0xeafcff, emissive: 0x223338 });
   const eyeM = new THREE.MeshBasicMaterial({ color: 0x101018 });
-  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 12), shirtM);
-  torso.scale.set(1.05, 1.5, 0.78);
-  torso.position.y = 1.24;
-  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), pantsM);
-  pelvis.scale.set(1.1, 0.75, 0.85);
-  pelvis.position.y = 0.94;
-  playerTilt.add(torso); playerTilt.add(pelvis);
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), shirtM);
+  torso.scale.set(0.95, 1.42, 0.66);
+  torso.position.y = 1.25;
+  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), pantsM);
+  pelvis.scale.set(1.0, 0.72, 0.8);
+  pelvis.position.y = 0.93;
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.14, 8), skinM);
+  neck.position.y = 1.53;
+  playerTilt.add(torso); playerTilt.add(pelvis); playerTilt.add(neck);
   headG = new THREE.Group();
-  headG.position.y = 1.66;
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.155, 14, 12), skinM);
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.168, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), hairM);
+  headG.position.y = 1.68;
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.148, 14, 12), skinM);
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), hairM);
   hair.position.y = 0.012;
-  hair.rotation.x = -0.3;
-  const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.05, 0.02), eyeM);
-  eyeL.position.set(-0.055, 0.02, -0.145);
-  const eyeR = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.05, 0.02), eyeM);
-  eyeR.position.set(0.055, 0.02, -0.145);
+  hair.rotation.x = -0.35;
+  const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.045, 0.018), eyeM);
+  eyeL.position.set(-0.052, 0.015, -0.138);
+  const eyeR = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.045, 0.018), eyeM);
+  eyeR.position.set(0.052, 0.015, -0.138);
   headG.add(skull); headG.add(hair); headG.add(eyeL); headG.add(eyeR);
   playerTilt.add(headG);
   function makeArm(side) {
     const sh = new THREE.Group();
-    sh.position.set(0.3 * side, 1.5, 0);
-    const up = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 0.3, 8), shirtM);
+    sh.position.set(0.27 * side, 1.46, 0);
+    const up = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.043, 0.3, 8), shirtM);
     up.position.y = -0.15;
     const el = new THREE.Group();
     el.position.y = -0.3;
-    const fo = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.042, 0.26, 8), skinM);
-    fo.position.y = -0.13;
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), skinM);
-    hand.position.y = -0.28;
+    const fo = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.035, 0.27, 8), skinM);
+    fo.position.y = -0.135;
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), skinM);
+    hand.position.y = -0.27;
     el.add(fo); el.add(hand);
     sh.add(up); sh.add(el);
     playerTilt.add(sh);
@@ -764,15 +766,15 @@ function boot3D() {
   }
   function makeLeg(side) {
     const hp = new THREE.Group();
-    hp.position.set(0.12 * side, 0.9, 0);
-    const th = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.062, 0.4, 8), pantsM);
-    th.position.y = -0.2;
+    hp.position.set(0.11 * side, 0.88, 0);
+    const th = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.056, 0.42, 8), pantsM);
+    th.position.y = -0.21;
     const kn = new THREE.Group();
-    kn.position.y = -0.4;
-    const ca = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.05, 0.38, 8), pantsM);
-    ca.position.y = -0.19;
-    const ft = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.07, 0.24), shoeM);
-    ft.position.set(0, -0.42, -0.05);
+    kn.position.y = -0.42;
+    const ca = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.045, 0.4, 8), pantsM);
+    ca.position.y = -0.2;
+    const ft = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.065, 0.25), shoeM);
+    ft.position.set(0, -0.43, -0.06);
     kn.add(ca); kn.add(ft);
     hp.add(th); hp.add(kn);
     playerTilt.add(hp);
@@ -787,7 +789,11 @@ function boot3D() {
   // shared obstacle assets (created once, reused; nothing to dispose per instance)
   const coinG = new THREE.CylinderGeometry(0.32, 0.32, 0.09, 14);
   coinG.rotateX(Math.PI / 2);
-  const flameTex = makeFlameTex();
+  const flameTexL = makeFlameTex(), flameTexR = makeFlameTex();
+  const flameMat = (tex, op) => new THREE.MeshBasicMaterial({
+    map: tex, transparent: true, opacity: op, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide,
+  });
   const gapPitG = new THREE.PlaneGeometry(1, 1);
   gapPitG.rotateX(-Math.PI / 2);
   shared = {
@@ -797,12 +803,13 @@ function boot3D() {
     wallM: new THREE.MeshLambertMaterial({ color: 0xff9f1c, emissive: 0x4a2a00 }),
     beamLegG: new THREE.BoxGeometry(0.24, BEAM_Y + 0.9, 0.24),
     beamLegM: new THREE.MeshLambertMaterial({ color: 0x2a2440 }),
-    flameG: new THREE.PlaneGeometry(7.6, 1.05),
-    flameM: new THREE.MeshBasicMaterial({
-      map: flameTex, transparent: true, blending: THREE.AdditiveBlending,
-      depthWrite: false, side: THREE.DoubleSide,
-    }),
-    flameTex: flameTex,
+    jetG: new THREE.PlaneGeometry(3.9, 0.95),
+    jetL: flameMat(flameTexL, 0.8),
+    jetR: flameMat(flameTexR, 0.8),
+    bandG: new THREE.PlaneGeometry(7.7, 0.55),
+    bandM: flameMat(flameTexL, 0.4),
+    flameTexL: flameTexL,
+    flameTexR: flameTexR,
     gapPitG: gapPitG,
     gapPitM: new THREE.MeshBasicMaterial({ color: 0x000000 }),
     gapEdgeG: new THREE.BoxGeometry(1, 0.07, 0.16),
@@ -840,12 +847,15 @@ function makeMesh(kind, lane, y, w) {
       leg.position.set(sides[i], (BEAM_Y + 0.9) / 2, 0);
       m.add(leg);
     }
-    for (let i = 0; i < 3; i++) {
-      const fl = new THREE.Mesh(shared.flameG, shared.flameM);
-      fl.position.y = BEAM_Y + 0.5;
-      fl.rotation.y = i * Math.PI / 3;
-      m.add(fl);
-    }
+    // horizontal flame throwers: jets from both posts, opposed flow;
+    // crossed diagonal planes read as an X from behind -> single facing planes
+    const jl = new THREE.Mesh(shared.jetG, shared.jetL);
+    jl.position.set(-1.85, BEAM_Y + 0.45, 0);
+    const jr = new THREE.Mesh(shared.jetG, shared.jetR);
+    jr.position.set(1.85, BEAM_Y + 0.45, 0);
+    const bd = new THREE.Mesh(shared.bandG, shared.bandM);
+    bd.position.set(0, BEAM_Y + 0.4, -0.06);
+    m.add(jl); m.add(jr); m.add(bd);
   } else if (kind === 'gap') {
     // chasm: dark pit + glowing edges; group origin = NEAR edge, deeper = local -Z
     m = new THREE.Group();
@@ -932,10 +942,14 @@ function render(dt) {
     if (!live.has(entry[0])) { scene.remove(entry[1]); viewMeshes.delete(entry[0]); }
   }
 
-  // flame animation (shared material: all barriers flow + flicker together)
-  if (shared && shared.flameTex) {
-    shared.flameTex.offset.x = viewT * 0.5;
-    shared.flameM.opacity = 0.72 + 0.28 * Math.sin(viewT * 17);
+  // flame animation: opposed jet flow + shared flicker
+  if (shared) {
+    shared.flameTexL.offset.x = viewT * 0.55;
+    shared.flameTexR.offset.x = 0.5 - viewT * 0.55;
+    const fo = 0.72 + 0.28 * Math.sin(viewT * 17);
+    shared.jetL.opacity = fo;
+    shared.jetR.opacity = fo;
+    shared.bandM.opacity = fo * 0.5;
   }
 
   // player pose
@@ -945,14 +959,14 @@ function render(dt) {
     playerRoot.rotation.y = pp.h;
     const ph = G.dist * 1.7;
     if (G.slide > 0) {
-      // feet-first slide: body reclined BACK, legs reaching, arms trailing
-      playerTilt.rotation.x = 1.05;
+      // feet-first slide: body reclined BACK, legs extended, arms trailing
+      playerTilt.rotation.x = 1.12;
       playerTilt.position.y = 0;
-      hipL.rotation.x = -0.35; hipR.rotation.x = -0.15;
-      kneeL.rotation.x = -0.3; kneeR.rotation.x = -0.15;
-      shoulderL.rotation.x = -0.7; shoulderR.rotation.x = -0.5;
-      elbowL.rotation.x = -0.4; elbowR.rotation.x = -0.3;
-      headG.rotation.x = -0.5;
+      hipL.rotation.x = -1.05; hipR.rotation.x = -0.85;
+      kneeL.rotation.x = -0.25; kneeR.rotation.x = -0.15;
+      shoulderL.rotation.x = -0.85; shoulderR.rotation.x = -0.75;
+      elbowL.rotation.x = -0.2; elbowR.rotation.x = -0.15;
+      headG.rotation.x = -0.75;
     } else if (!G.grounded) {
       // jump tuck
       playerTilt.rotation.x = -0.3;

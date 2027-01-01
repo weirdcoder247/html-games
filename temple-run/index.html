@@ -1238,5 +1238,11 @@ if (typeof document !== 'undefined') {
 }
 /*__GAME_END__*/
 </script>
+<script>
+// offline cache (no-op where SW is unavailable, e.g. file:// or headless stubs)
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('../sw.js').catch(function () {});
+}
+</script>
 </body>
 </html>

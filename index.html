@@ -18,14 +18,20 @@
 <body>
 <div class="wrap">
   <h1>HTML GAMES</h1>
-  <a href="pacman/?v=26">PAC-MAN</a>
-  <a href="flappy/?v=26">FLAPPY</a>
-  <a href="doodle-jump/?v=26">DOODLE JUMP</a>
-  <a href="asteroids/?v=26">ASTEROIDS</a>
-  <a href="tetris/?v=26">TETRIS</a>
-  <a href="breakout/?v=26">BREAKOUT</a>
-  <a href="temple-run/?v=26">TEMPLE RUN</a>
+  <a href="pacman/?v=27">PAC-MAN</a>
+  <a href="flappy/?v=27">FLAPPY</a>
+  <a href="doodle-jump/?v=27">DOODLE JUMP</a>
+  <a href="asteroids/?v=27">ASTEROIDS</a>
+  <a href="tetris/?v=27">TETRIS</a>
+  <a href="breakout/?v=27">BREAKOUT</a>
+  <a href="temple-run/?v=27">TEMPLE RUN</a>
   <p>single-file · offline · keyboard + touch</p>
 </div>
+<script>
+// offline cache (no-op where SW is unavailable, e.g. file:// or headless stubs)
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(function () {});
+}
+</script>
 </body>
 </html>
